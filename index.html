@@ -9,11 +9,11 @@
   <title>供应链协同管理系统</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preload" as="image" href="hero-bg.jpg" type="image/jpeg">
-  <link rel="stylesheet" href="style.css?v=20261216v281">
+  <link rel="stylesheet" href="style.css?v=20261216v282">
   <!-- 依赖本地化 + defer 延迟加载：库脚本不再阻塞首屏渲染，主页(Hero/角色卡)可秒出；Excel 解析/云端同步用到的库在后台下载 -->
-  <script defer src="supabase.min.js?v=20261216v281"></script>
+  <script defer src="supabase.min.js?v=20261216v282"></script>
   <script defer>if(typeof window.supabase==='undefined'){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';document.head.appendChild(s);}</script>
-  <script defer src="lz-string.min.js?v=20261216v281"></script>
+  <script defer src="lz-string.min.js?v=20261216v282"></script>
   <script defer>if(typeof window.LZString==='undefined'){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js';document.head.appendChild(s);}</script>
 </head>
 <body>
@@ -153,7 +153,7 @@
           </div>
           <div class="upload-zone" data-filetype="est_sales">
             <h3>📈 预估销量表（云端同步·增量更新 / 全部覆盖）</h3>
-            <p class="upload-desc">周度监控明细表：只取「2026-11预估销量」→ 主表「11月预估销量」列（海外仓库存左侧）</p>
+            <p class="upload-desc">周度监控明细表：只取「2026-12预估销量」→ 主表「12月预估销量」列（海外仓库存左侧）</p>
             <div style="display:flex;gap:16px;align-items:center;margin:8px 0 4px;font-size:13px;">
               <label style="cursor:pointer;">
                 <input type="radio" name="est-sales-upload-mode" value="incremental" checked onchange="AdminUI.onEstSalesModeChange(this.value)"> 增量更新（推荐）
@@ -170,7 +170,7 @@
             <span class="upload-status" id="status-est_sales"></span>
           </div>
           <div class="upload-zone" data-filetype="delivery">
-            <h3>📦 11月发货与采购交付明细（管理员上传，同步云端）</h3>
+            <h3>📦 12月发货与采购交付明细（管理员上传，同步云端）</h3>
             <p class="upload-desc">发货目标/交付/装柜/物流数据，上传后全站自动同步</p>
             <label class="file-label">
               <input type="file" accept=".xlsx,.xls" onchange="AdminUI.handleUpload('delivery', this.files[0])">
@@ -198,18 +198,6 @@
             <button class="btn-sm" style="margin-top:8px;background:#17a2b8;color:#fff;border-color:#17a2b8" onclick="AdminUI.rebuildSupplierBatches()" title="根据当前云端数据，为每个采购员重算「本次上传 SKU 集合」（修复采购看板旧 SKU 未隐藏）">🔄 重建批次索引</button>
             <span class="upload-status" id="status-supplier"></span>
           </div>
-          <div class="upload-zone" data-filetype="cancel">
-            <h3>📦 供应商库存</h3>
-            <p class="upload-desc">SKU + 供应商库存</p>
-            <label class="file-label">
-              <input type="file" accept=".xlsx,.xls" onchange="AdminUI.handleUpload('cancel', this.files[0])">
-              <span class="btn-primary btn-sm">选择文件</span>
-            </label>
-            <label class="checkbox-inline" style="display:block;margin-top:8px;font-size:12px;color:var(--text-muted);cursor:pointer;">
-              <input type="checkbox" id="ov-cancel" checked> 覆盖上传（清空旧数据，只保留本次文件）
-            </label>
-            <span class="upload-status" id="status-cancel"></span>
-          </div>
           <div class="upload-zone" data-filetype="ns_stock">
             <h3>📦 NS订单和供应商库存差异（云端同步）</h3>
             <p class="upload-desc">只取「采购负责人 / 供应商编码 / SKU / 呆滞(件)」；按 SKU 汇总呆滞件为「现货库存」，点击运营看板中的现货库存数字可查看供应商编码明细。</p>
@@ -221,20 +209,6 @@
               <input type="checkbox" id="ov-ns_stock" checked> 覆盖上传（清空旧数据，只保留本次文件）
             </label>
             <span class="upload-status" id="status-ns_stock"></span>
-          </div>
-          <div class="upload-zone" data-filetype="replenish">
-            <h3>📝 需补订单</h3>
-            <p class="upload-desc">采购查看（仅查看）</p>
-            <label class="file-label">
-              <input type="file" accept=".xlsx,.xls" onchange="AdminUI.handleUpload('replenish', this.files[0])">
-              <span class="btn-primary btn-sm">选择文件</span>
-            </label>
-            <label class="checkbox-inline" style="display:block;margin-top:8px;font-size:12px;color:var(--text-muted);cursor:pointer;">
-              <input type="checkbox" id="ov-replenish"> 覆盖上传（清空旧数据，只保留本次文件）
-            </label>
-            <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0;">未勾选时：仅更新本次文件中的 SKU+供应商，未包含的 SKU 保持原样。</p>
-            <span class="upload-status" id="status-replenish"></span>
-            <button class="btn-sm" style="margin-top:8px;background:#dc3545;color:#fff;border-color:#dc3545" onclick="AdminUI.clearReplenish()" title="清空全部需补订单（不可恢复）">🗑️ 清空需补订单</button>
           </div>
           <div class="upload-zone" data-filetype="whitelist">
             <h3>📋 白名单（整合供货清单）</h3>
@@ -259,11 +233,6 @@
               <input type="checkbox" id="ov-goods" checked> 覆盖上传（清空旧数据，只保留本次文件）
             </label>
             <span class="upload-status" id="status-goods"></span>
-          </div>
-          <div class="upload-zone" data-filetype="announcement">
-            <h3>📢 采购滚动条公告（同步云端）</h3>
-            <p class="upload-desc">编辑后所有采购员页面顶部的滚动条内容实时更新。留空则使用默认文案。</p>
-            <button class="btn-primary btn-sm" onclick="editAnnouncement()">✏️ 编辑滚动条公告</button>
           </div>
           <div class="upload-zone" data-filetype="op_announcement">
             <h3>📢 运营滚动条公告（同步云端）</h3>
@@ -310,15 +279,6 @@
         </div>
         <div class="personnel-section" style="margin-top:24px;">
           <div class="personnel-col">
-            <h3>采购管理员</h3>
-            <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px">登录采购工作台后，可查看全部采购员数据</p>
-            <div id="personnel-admin-purchase" class="personnel-list"></div>
-            <div class="personnel-add">
-              <input type="text" id="add-admin-purchase-name" placeholder="管理员姓名" style="width:100%;margin-bottom:6px">
-              <button class="btn-primary btn-sm" onclick="AdminUI.addAdmin('purchase')">添加</button>
-            </div>
-          </div>
-          <div class="personnel-col">
             <h3>计划管理员</h3>
             <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px">登录计划工作台后，可查看全部计划员数据</p>
             <div id="personnel-admin-plan" class="personnel-list"></div>
@@ -334,19 +294,6 @@
             <div class="personnel-add">
               <input type="text" id="add-admin-operation-name" placeholder="管理员姓名" style="width:100%;margin-bottom:6px">
               <button class="btn-primary btn-sm" onclick="AdminUI.addAdmin('operation')">添加</button>
-            </div>
-          </div>
-        </div>
-        <div class="personnel-section" style="margin-top:24px;">
-          <div class="personnel-col" style="grid-column:1 / -1">
-            <h3>📦 品类负责人</h3>
-            <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px">品类负责人从首页「采购」端输入姓名登录，仅查看自己名下属于负责品类的供应商追踪数据（每个品类单独成表）。品类名称需与供应商追踪表中的"品类"列完全一致。</p>
-            <div id="personnel-catmgr" class="personnel-list"></div>
-            <div class="personnel-add" style="display:flex;flex-direction:column;gap:6px;max-width:480px">
-              <input type="text" id="add-catmgr-name" placeholder="品类负责人姓名" style="width:100%">
-              <input type="text" id="add-catmgr-cats" list="catmgr-cat-options" placeholder="负责的品类（多个用逗号或换行分隔，如：美妆,个护）" style="width:100%">
-              <datalist id="catmgr-cat-options"></datalist>
-              <button class="btn-primary btn-sm" style="align-self:flex-start" onclick="AdminUI.addCategoryManager()">添加品类负责人</button>
             </div>
           </div>
         </div>
@@ -562,8 +509,8 @@
     <!-- Toast -->
     <div id="toast" class="toast"></div>
   </div>
-  <script defer src="config.js?v=20261216v281"></script>
-  <script defer src="sync_config.js?v=20261216v281"></script>
-  <script defer src="app.js?v=20261216v281"></script>
+  <script defer src="config.js?v=20261216v282"></script>
+  <script defer src="sync_config.js?v=20261216v282"></script>
+  <script defer src="app.js?v=20261216v282"></script>
 </body>
 </html>

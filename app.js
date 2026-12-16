@@ -143,8 +143,31 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261216v281';
+const APP_CODE_VERSION = '20261216v282';
 console.log('[App] code version:', APP_CODE_VERSION);
+
+// ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
+// 规则：当前月 = 系统月份；销量三月窗口 = 当前月往前推 2/1/0 个月。
+// 例：系统为 12 月 → MONTH_NOW='12月', MONTH_PREV='11月', 销量窗口 26-10/26-11/26-12。
+// 注意：目标列 202610目标/202611目标 是供应商追踪表里固定的未来月目标列，不随当前月切换。
+const SYS_MONTH = new Date().getMonth() + 1;
+const SYS_YEAR = new Date().getFullYear();
+const MM = (n) => String(n).padStart(2, '0');               // 补零：12→12, 1→01
+const SHIFT_MONTH = (offset) => {
+  const d = new Date(SYS_YEAR, SYS_MONTH - 1 + offset, 1);
+  return { year: d.getFullYear(), month: d.getMonth() + 1 };
+};
+const M_NOW = SHIFT_MONTH(0);      // 当前月
+const M_PREV = SHIFT_MONTH(-1);    // 上月
+const M_PREV2 = SHIFT_MONTH(-2);   // 上上月
+const MONTH_NOW = M_NOW.month + '月';
+const MONTH_PREV = M_PREV.month + '月';
+const YM_NOW = M_NOW.year + '-' + M_NOW.month;        // 2026-12
+const YM_PREV = M_PREV.year + '-' + M_PREV.month;
+const YM_PREV2 = M_PREV2.year + '-' + M_PREV2.month;
+const YM2_NOW = String(M_NOW.year).slice(-2) + '-' + M_NOW.month;      // 26-12
+const YM2_PREV = String(M_PREV.year).slice(-2) + '-' + M_PREV.month;
+const YM2_PREV2 = String(M_PREV2.year).slice(-2) + '-' + M_PREV2.month;
 (function checkDataVersion() {
   try {
     const key = 'sku_app_data_version';
@@ -2405,26 +2428,26 @@ const ExcelParser = {
         planManager: get(['计划负责人', '计划员']),
         sales3d: get(['3d']),
         monthlySales: get(['正常库存月销', '月销']),
-        // 销量大表近三月销量列（T-2 口径：实际表头月份即展示月份）。v279：窗口改为 26-9/26-10/26-11
+        // 销量大表近三月销量列（T-2 口径：实际表头月份即展示月份）。窗口随系统月自动滚动，当前为 26-10/26-11/26-12。
         // 仅用「年-月」关键词，避免裸「N月」误命中「N月发货目标」等交付列。
-        salesJun: get(['2026-9', '2026年9', '26-9']),
-        salesJul: get(['2026-10', '2026年10', '26-10']),
-        salesAug: get(['2026-11', '2026年11', '26-11']),
+        salesJun: get([YM_PREV2, M_PREV2.year + '年' + M_PREV2.month, YM2_PREV2]),
+        salesJul: get([YM_PREV, M_PREV.year + '年' + M_PREV.month, YM2_PREV]),
+        salesAug: get([YM_NOW, M_NOW.year + '年' + M_NOW.month, YM2_NOW]),
         overseasStock: get(['海外仓总库存', '海外仓']),
         inTransit: get(['在途']),
         domesticStock: get(['国内实仓库存', '国内实仓']),
         domesticOrder,
         availableDays: get(['可售天数']),
-        // v279：11月交付相关字段统一改指销量大表(sales)的11月列（10月组仍保留在源表，不再取用）
-        augTarget: get(['11月发货目标']) || gc(['11月'], ['目标']),
-        deliveryQty: get(['11月交付数量']) || gc(['11月'], ['交付数量', '交付']),
-        remainingDelivery: get(['11月剩余交付']) || gc(['11月'], ['剩余交付', '剩余']),
-        waitContainer: get(['11月待装柜']) || gc(['11月'], ['待装柜']),
-        loading: get(['11月装柜中']) || gc(['11月'], ['装柜中', '装柜']),
-        waitShip: get(['11月待发货']) || gc(['11月'], ['待发货']),
-        shipped: get(['11月已发货']) || gc(['11月'], ['已发货']),
-        logisticsPending: get(['11月物流未处理']) || gc(['11月'], ['物流未处理', '未处理']),
-        sepOnShelf: get(['11月预计上架（T-2）', '11月预计上架(T-2)', '11月预计上架']),
+        // 交付相关字段统一改指销量大表(sales)的当前月列；当前月新表未上传时回退上月，避免整列空白。
+        augTarget: get([MONTH_NOW + '发货目标']) || gc([MONTH_NOW], ['目标']) || get([MONTH_PREV + '发货目标']) || gc([MONTH_PREV], ['目标']),
+        deliveryQty: get([MONTH_NOW + '交付数量']) || gc([MONTH_NOW], ['交付数量', '交付']) || get([MONTH_PREV + '交付数量']) || gc([MONTH_PREV], ['交付数量', '交付']),
+        remainingDelivery: get([MONTH_NOW + '剩余交付']) || gc([MONTH_NOW], ['剩余交付', '剩余']) || get([MONTH_PREV + '剩余交付']) || gc([MONTH_PREV], ['剩余交付', '剩余']),
+        waitContainer: get([MONTH_NOW + '待装柜']) || gc([MONTH_NOW], ['待装柜']) || get([MONTH_PREV + '待装柜']) || gc([MONTH_PREV], ['待装柜']),
+        loading: get([MONTH_NOW + '装柜中']) || gc([MONTH_NOW], ['装柜中', '装柜']) || get([MONTH_PREV + '装柜中']) || gc([MONTH_PREV], ['装柜中', '装柜']),
+        waitShip: get([MONTH_NOW + '待发货']) || gc([MONTH_NOW], ['待发货']) || get([MONTH_PREV + '待发货']) || gc([MONTH_PREV], ['待发货']),
+        shipped: get([MONTH_NOW + '已发货']) || gc([MONTH_NOW], ['已发货']) || get([MONTH_PREV + '已发货']) || gc([MONTH_PREV], ['已发货']),
+        logisticsPending: get([MONTH_NOW + '物流未处理']) || gc([MONTH_NOW], ['物流未处理', '未处理']) || get([MONTH_PREV + '物流未处理']) || gc([MONTH_PREV], ['物流未处理', '未处理']),
+        sepOnShelf: get([MONTH_NOW + '预计上架（T-2）', MONTH_NOW + '预计上架(T-2)', MONTH_NOW + '预计上架']) || get([MONTH_PREV + '预计上架（T-2）', MONTH_PREV + '预计上架(T-2)', MONTH_PREV + '预计上架']),
         warehouseType: get(['目的仓类型', '仓类型']),
         // 品类 / 新品 / PO 标记
         bigCategory: get(['大类']),
@@ -2470,8 +2493,8 @@ const ExcelParser = {
         isFba: get(['是否fba']),
         isCombo: get(['是否组合']),
         country: get(['国家']),
-        // v279：预估销量取周度监控明细表「2026-11预估销量」列（主表「11月预估销量」）
-        sepEstSales: get(['2026-11预估销量', '2026-11 预估销量', '11月预估销量']),
+        // 预估销量取周度监控明细表「YYYY-M预估销量」列（主表「M月预估销量」），随系统月自动切换。
+        sepEstSales: get([YM_NOW + '预估销量', YM_NOW + ' 预估销量', MONTH_NOW + '预估销量']),
       };
     });
   },
@@ -2578,9 +2601,8 @@ const ExcelParser = {
         return '';
       };
 
-      // v279：当前月分组 = 11月。若管理员上传的供应商追踪表尚未换版（仍只有 10月 列），
-      // 逐字段回退到 10月，避免整列空白；上传 11月 版后自动优先取新月份数据。
-      const MONTH_NOW = '11月', MONTH_PREV = '10月';
+      // 当前月分组跟随系统月（MONTH_NOW / MONTH_PREV 为全局统一常量）。
+      // 若管理员上传的供应商追踪表尚未换版（仍只有上月列），逐字段回退到上月，避免整列空白。
       const gcM = (subs) => first(gc([MONTH_NOW], subs), gc([MONTH_PREV], subs));
       const getM = (sfx) => first(get([MONTH_NOW + sfx]), get([MONTH_PREV + sfx]));
       const remarkM = first(
@@ -2632,7 +2654,7 @@ const ExcelParser = {
         // 「202610目标 / 202611目标」是供应商追踪表里固定的未来月目标列，不随当前月切换。
         sepTargetSup: first(get(['202610目标']), get(['10月目标']), get(['202610']), gc(['10月'], ['目标']), gc(['202610'], ['目标'])),
         sepDeliverable: gcM(['可交数量', '可交']),
-        sepDeliveryDate: excelDateToText(sepDateRaw, 11),
+        sepDeliveryDate: excelDateToText(sepDateRaw, M_NOW.month),
         sepRemark: remarkM,
         // 当前月（采购页可编辑字段 oct*）
         octSpotBox: gcM(['现货箱单', '现货']),
@@ -2641,7 +2663,7 @@ const ExcelParser = {
         octTargetSup: first(get(['202610目标']), get(['10月目标']), get(['202610']), get(['10月']), gc(['10月'], ['目标']), gc(['202610'], ['目标'])),
         novTargetSup: first(get(['202611目标']), get(['11月目标']), get(['202611']), get(['11月']), gc(['11月'], ['目标']), gc(['202611'], ['目标'])),
         octDeliverable: gcM(['可交数量', '可交']),
-        octDeliveryDate: excelDateToText(octDateRaw, 11),
+        octDeliveryDate: excelDateToText(octDateRaw, M_NOW.month),
         octRemark: remarkM,
       };
 
@@ -3081,19 +3103,19 @@ function _rawColByName(raw, monthNorm, subNorms) {
 function backfillRichDatesIntoRaw(raw, rich) {
   if (!raw || !rich) return;
   const specs = [
-    { f: 'sepDeliveryDate', month: '11月', subs: ['交期'] },
-    { f: 'sepDeliverable', month: '11月', subs: ['可交'] },
-    { f: 'sepRemark', month: '11月', subs: ['采购备注', '备注'] },
-    { f: 'octDeliveryDate', month: '11月', subs: ['交期'] },
-    { f: 'octDeliverable', month: '11月', subs: ['可交'] },
-    { f: 'octRemark', month: '11月', subs: ['采购备注', '备注'] },
+    { f: 'sepDeliveryDate', subs: ['交期'] },
+    { f: 'sepDeliverable', subs: ['可交'] },
+    { f: 'sepRemark', subs: ['采购备注', '备注'] },
+    { f: 'octDeliveryDate', subs: ['交期'] },
+    { f: 'octDeliverable', subs: ['可交'] },
+    { f: 'octRemark', subs: ['采购备注', '备注'] },
   ];
   for (const s of specs) {
     const v = rich[s.f];
     if (v === '' || v == null) continue;
-    // v279：优先回填到 11月 列；供应商追踪表尚未换版时回退 10月 列
-    let col = _rawColByName(raw, s.month, s.subs);
-    if (col == null) col = _rawColByName(raw, '10月', s.subs);
+    // 优先回填到当前月列；供应商追踪表尚未换版时回退上月列。
+    let col = _rawColByName(raw, MONTH_NOW, s.subs);
+    if (col == null) col = _rawColByName(raw, MONTH_PREV, s.subs);
     if (col != null && raw[col] !== v) raw[col] = v;
   }
 }
@@ -3345,7 +3367,7 @@ const COLS = {
     { f: 'opManager', l: '运营负责人', filter: 'multi', filterKey: 'op-manager', filterField: 'opManager' },
     { f: 'priorityBuyer', l: '采购员', click: 'buyer', filter: 'multi', filterKey: 'buyer', filterField: 'priorityBuyer' },
     { f: 'planManager', l: '计划负责人' },
-    { f: 'sepEstSales', l: '11月预估销量' },
+    { f: 'sepEstSales', l: MONTH_NOW + '预估销量' },
     { f: 'overseasStock', l: '海外仓库存(T-2)' },
     { f: 'inTransit', l: '在途(T-2)' },
     { f: 'domesticStock', l: '国内实仓(T-2)' },
@@ -3355,10 +3377,10 @@ const COLS = {
     { f: 'nextBatchDate', l: '最近批次预计到货日期', filter: 'multi', filterKey: 'next-batch-date', filterField: 'nextBatchDate' },
     { f: 'nextBatchQty', l: '最近批次数量', filter: 'numeric', filterKey: 'next-batch-qty', filterField: 'nextBatchQty' },
     { f: 'availableDays', l: '可售天数' },
-    { f: 'augTarget', l: '11月目标(T-2)', filter: 'numeric', filterKey: 'aug-target', filterField: 'augTarget' },
+    { f: 'augTarget', l: MONTH_NOW + '目标(T-2)', filter: 'numeric', filterKey: 'aug-target', filterField: 'augTarget' },
     { f: 'deliveryQty', l: '交付数量', filter: 'numeric', filterKey: 'delivery-qty', filterField: 'deliveryQty' },
     { f: 'remainingDelivery', l: '剩余交付', filter: 'numeric', filterKey: 'remaining-delivery', filterField: 'remainingDelivery' },
-    { f: 'sepOnShelf', l: '11月预计上架(T-2)', filter: 'numeric', filterKey: 'sep-on-shelf', filterField: 'sepOnShelf' },
+    { f: 'sepOnShelf', l: MONTH_NOW + '预计上架(T-2)', filter: 'numeric', filterKey: 'sep-on-shelf', filterField: 'sepOnShelf' },
     { f: 'waitContainer', l: '待装柜' },
     { f: 'loading', l: '装柜中' },
     { f: 'waitShip', l: '待发货' },
@@ -3377,7 +3399,7 @@ const COLS = {
     { f: 'planManager', l: '计划负责人', filter: 'multi', filterKey: 'plan-manager', filterField: 'planManager' },
     { f: 'opManager', l: '运营负责人', filter: 'multi', filterKey: 'op-manager', filterField: 'opManager' },
     { f: 'priorityBuyer', l: '采购员', click: 'buyer', filter: 'multi', filterKey: 'buyer', filterField: 'priorityBuyer' },
-    { f: 'sepEstSales', l: '11月预估销量' },
+    { f: 'sepEstSales', l: MONTH_NOW + '预估销量' },
     { f: 'overseasStock', l: '海外仓库存(T-2)' },
     { f: 'inTransit', l: '在途(T-2)' },
     { f: 'domesticStock', l: '国内实仓(T-2)' },
@@ -3386,19 +3408,19 @@ const COLS = {
     { f: 'stockoutDate', l: '预计断货日期', filter: 'multi', filterKey: 'stockout-date', filterField: 'stockoutDate' },
     { f: 'nextBatchDate', l: '最近批次预计到货日期', filter: 'multi', filterKey: 'next-batch-date', filterField: 'nextBatchDate' },
     { f: 'nextBatchQty', l: '最近批次数量', filter: 'numeric', filterKey: 'next-batch-qty', filterField: 'nextBatchQty' },
-    { f: 'augSpotBox', l: '11月现货箱单' },
+    { f: 'augSpotBox', l: MONTH_NOW + '现货箱单' },
     { f: 'availableDays', l: '可售天数' },
-    { f: 'augTarget', l: '11月目标(T-2)', filter: 'numeric', filterKey: 'aug-target', filterField: 'augTarget' },
+    { f: 'augTarget', l: MONTH_NOW + '目标(T-2)', filter: 'numeric', filterKey: 'aug-target', filterField: 'augTarget' },
     { f: 'deliveryQty', l: '交付数量', filter: 'numeric', filterKey: 'delivery-qty', filterField: 'deliveryQty' },
     { f: 'remainingDelivery', l: '剩余交付', filter: 'numeric', filterKey: 'remaining-delivery', filterField: 'remainingDelivery' },
-    { f: 'sepOnShelf', l: '11月预计上架(T-2)', filter: 'numeric', filterKey: 'sep-on-shelf', filterField: 'sepOnShelf' },
+    { f: 'sepOnShelf', l: MONTH_NOW + '预计上架(T-2)', filter: 'numeric', filterKey: 'sep-on-shelf', filterField: 'sepOnShelf' },
     { f: 'waitContainer', l: '待装柜' },
     { f: 'loading', l: '装柜中' },
     { f: 'waitShip', l: '待发货' },
     { f: 'logisticsPending', l: '物流未处理' },
-    { f: 'sepDeliverable', l: '11月可交数量', filter: 'numeric', filterKey: 'sep-deliverable', filterField: 'sepDeliverable' },
-    { f: 'sepDeliveryDate', l: '11月交期', filter: 'multi', filterKey: 'sep-delivery-date', filterField: 'sepDeliveryDate' },
-    { f: 'sepRemark', l: '11月采购备注', filter: 'multi', filterKey: 'sep-remark', filterField: 'sepRemark' },
+    { f: 'sepDeliverable', l: MONTH_NOW + '可交数量', filter: 'numeric', filterKey: 'sep-deliverable', filterField: 'sepDeliverable' },
+    { f: 'sepDeliveryDate', l: MONTH_NOW + '交期', filter: 'multi', filterKey: 'sep-delivery-date', filterField: 'sepDeliveryDate' },
+    { f: 'sepRemark', l: MONTH_NOW + '采购备注', filter: 'multi', filterKey: 'sep-remark', filterField: 'sepRemark' },
     { f: 'stockHealthStatus', l: '库存健康状态', filter: 'multi', filterKey: 'stock-health-status', filterField: 'stockHealthStatus' },
   ],
 
@@ -3413,9 +3435,9 @@ const COLS = {
     salesData: [
       { f: 'sales3d', l: '3d(T-2)' },
       { f: 'monthlySales', l: '月销(T)' },
-      { f: 'salesJun', l: '26-9月' },
-      { f: 'salesJul', l: '26-10月(T-2)' },
-      { f: 'salesAug', l: '26-11月(T-2)' },
+      { f: 'salesJun', l: YM2_PREV2 + '月' },
+      { f: 'salesJul', l: YM2_PREV + '月(T-2)' },
+      { f: 'salesAug', l: YM2_NOW + '月(T-2)' },
     ],
   },
 
@@ -3435,12 +3457,12 @@ const COLS = {
     { f: 'supplierStatus', l: '供应商状态', filter: 'multi', filterKey: 'supplier-status', filterField: 'supplierStatus' },
     { f: 'octTargetSup', l: '202610目标', filter: 'numeric', filterKey: 'oct-target-sup', filterField: 'octTargetSup' },
     { f: 'novTargetSup', l: '202611目标', filter: 'numeric', filterKey: 'nov-target-sup', filterField: 'novTargetSup' },
-    { f: 'octPendingBoxCombo', l: '11月待交付箱单-组合配件', filter: 'numeric', filterKey: 'pending-combo', filterField: 'octPendingBoxCombo' },
-    { f: 'octPendingBox', l: '11月待交付箱单', filter: 'numeric', filterKey: 'pending', filterField: 'octPendingBox' },
-    { f: 'octSpotBox', l: '11月现货箱单', filter: 'numeric', filterKey: 'oct-spot-box', filterField: 'octSpotBox' },
-    { f: 'octDeliverable', l: '11月可交数量', edit: true, filter: 'numeric', filterKey: 'oct-deliverable', filterField: 'octDeliverable' },
-    { f: 'octDeliveryDate', l: '11月交期', edit: true, filter: 'multi', filterKey: 'oct-delivery-date', filterField: 'octDeliveryDate' },
-    { f: 'octRemark', l: '11月采购备注', edit: true, filter: 'multi', filterKey: 'oct-remark', filterField: 'octRemark' },
+    { f: 'octPendingBoxCombo', l: MONTH_NOW + '待交付箱单-组合配件', filter: 'numeric', filterKey: 'pending-combo', filterField: 'octPendingBoxCombo' },
+    { f: 'octPendingBox', l: MONTH_NOW + '待交付箱单', filter: 'numeric', filterKey: 'pending', filterField: 'octPendingBox' },
+    { f: 'octSpotBox', l: MONTH_NOW + '现货箱单', filter: 'numeric', filterKey: 'oct-spot-box', filterField: 'octSpotBox' },
+    { f: 'octDeliverable', l: MONTH_NOW + '可交数量', edit: true, filter: 'numeric', filterKey: 'oct-deliverable', filterField: 'octDeliverable' },
+    { f: 'octDeliveryDate', l: MONTH_NOW + '交期', edit: true, filter: 'multi', filterKey: 'oct-delivery-date', filterField: 'octDeliveryDate' },
+    { f: 'octRemark', l: MONTH_NOW + '采购备注', edit: true, filter: 'multi', filterKey: 'oct-remark', filterField: 'octRemark' },
   ],
 };
 
@@ -3459,12 +3481,12 @@ const PURCHASE_TRACKING_EXPORT_COLS = [
   { f: 'supplierStatus', l: '供应商状态' },
   { f: 'octTargetSup', l: '202610目标' },
   { f: 'novTargetSup', l: '202611目标' },
-  { f: 'octPendingBoxCombo', l: '11月待交付箱单-组合配件' },
-  { f: 'octPendingBox', l: '11月待交付箱单' },
-  { f: 'octSpotBox', l: '11月现货箱单' },
-  { f: 'octDeliverable', l: '11月可交数量' },
-  { f: 'octDeliveryDate', l: '11月交期' },
-  { f: 'octRemark', l: '11月采购备注' },
+  { f: 'octPendingBoxCombo', l: MONTH_NOW + '待交付箱单-组合配件' },
+  { f: 'octPendingBox', l: MONTH_NOW + '待交付箱单' },
+  { f: 'octSpotBox', l: MONTH_NOW + '现货箱单' },
+  { f: 'octDeliverable', l: MONTH_NOW + '可交数量' },
+  { f: 'octDeliveryDate', l: MONTH_NOW + '交期' },
+  { f: 'octRemark', l: MONTH_NOW + '采购备注' },
 ];
 
 // 供应商库存列标题的上传日期标注
@@ -6302,7 +6324,7 @@ const PurchaseUI = {
 
       const allSupplier = Store.getData('supplier');
       let updatedRows = 0, updatedFields = 0, skipped = 0;
-      const monthForField = (f) => (f.startsWith('sep') || f.startsWith('oct')) ? 11 : 8;
+      const monthForField = (f) => (f.startsWith('sep') || f.startsWith('oct')) ? M_NOW.month : 8;
 
       for (let i = hi + 1; i < rows.length; i++) {
         const r = rows[i];
@@ -7076,7 +7098,7 @@ const OperationUI = {
 
     body += '<h4>供应商追踪 - 工厂/采购员明细</h4>';
     if (supplierRows.length > 0) {
-      body += '<div class="table-scroll"><table class="data-table"><thead><tr><th>供应商</th><th>采购员</th><th>11月可交</th><th>11月交期</th></tr></thead><tbody>';
+      body += '<div class="table-scroll"><table class="data-table"><thead><tr><th>供应商</th><th>采购员</th><th>' + MONTH_NOW + '可交</th><th>' + MONTH_NOW + '交期</th></tr></thead><tbody>';
       supplierRows.forEach(r => {
         body += `<tr><td>${escapeHtml(r.supplier)}</td><td>${escapeHtml(r.buyer)}</td><td>${escapeHtml(r.octDeliverable)}</td><td>${escapeHtml(r.octDeliveryDate)}</td></tr>`;
       });
@@ -7148,11 +7170,11 @@ function showSpotStockDetails(channelSku) {
 
 // 计划/运营页接入 Excel 数值筛选（表头触发：9月目标、剩余交付）
 const PLAN_OP_NUM_FILTERS = [
-  { prop: 'augTargetFilter', col: 'aug-target', field: 'augTarget', label: '11月目标(T-2)' },
+  { prop: 'augTargetFilter', col: 'aug-target', field: 'augTarget', label: MONTH_NOW + '目标(T-2)' },
   { prop: 'deliveryQtyFilter', col: 'delivery-qty', field: 'deliveryQty', label: '交付数量' },
   { prop: 'remainingDeliveryFilter', col: 'remaining-delivery', field: 'remainingDelivery', label: '剩余交付' },
-  { prop: 'sepOnShelfFilter', col: 'sep-on-shelf', field: 'sepOnShelf', label: '11月预计上架' },
-  { prop: 'sepDeliverableFilter', col: 'sep-deliverable', field: 'sepDeliverable', label: '11月可交数量' },
+  { prop: 'sepOnShelfFilter', col: 'sep-on-shelf', field: 'sepOnShelf', label: MONTH_NOW + '预计上架' },
+  { prop: 'sepDeliverableFilter', col: 'sep-deliverable', field: 'sepDeliverable', label: MONTH_NOW + '可交数量' },
   { prop: 'nextBatchQtyFilter', col: 'next-batch-qty', field: 'nextBatchQty', label: '最近批次数量' },
 ];
 // v281：运营看板已移除「11月可交数量」，改筛新增的「现货库存」；计划看板保持不变
@@ -7261,8 +7283,8 @@ const PLAN_MULTI_FILTERS = [
   { col: 'buyer', prop: 'buyerFilter', field: 'priorityBuyer', label: '采购员' },
   { col: 'stockout-date', prop: 'stockoutDateFilter', field: 'stockoutDate', label: '预计断货日期' },
   { col: 'next-batch-date', prop: 'nextBatchDateFilter', field: 'nextBatchDate', label: '最近批次预计到货日期' },
-  { col: 'sep-delivery-date', prop: 'sepDeliveryDateFilter', field: 'sepDeliveryDate', label: '11月交期' },
-  { col: 'sep-remark', prop: 'sepRemarkFilter', field: 'sepRemark', label: '11月采购备注' },
+  { col: 'sep-delivery-date', prop: 'sepDeliveryDateFilter', field: 'sepDeliveryDate', label: MONTH_NOW + '交期' },
+  { col: 'sep-remark', prop: 'sepRemarkFilter', field: 'sepRemark', label: MONTH_NOW + '采购备注' },
   { col: 'stock-health-status', prop: 'stockHealthStatusFilter', field: 'stockHealthStatus', label: '库存健康状态' },
 ];
 const OP_MULTI_FILTERS = [
@@ -7290,8 +7312,8 @@ const PURCHASE_MULTI_FILTERS = [
   { col: 'supplier-status', prop: 'supplierStatusFilter', field: 'supplierStatus', label: '供应商状态' },
   { col: 'sup-is-combo', prop: 'supIsComboFilter', field: 'isCombo', label: '是否组合' },
   { col: 'sup-is-fba', prop: 'supIsFbaFilter', field: 'isFba', label: '是否FBA' },
-  { col: 'oct-delivery-date', prop: 'octDeliveryDateFilter', field: 'octDeliveryDate', label: '11月交期' },
-  { col: 'oct-remark', prop: 'octRemarkFilter', field: 'octRemark', label: '11月采购备注' },
+  { col: 'oct-delivery-date', prop: 'octDeliveryDateFilter', field: 'octDeliveryDate', label: MONTH_NOW + '交期' },
+  { col: 'oct-remark', prop: 'octRemarkFilter', field: 'octRemark', label: MONTH_NOW + '采购备注' },
 ];
 Object.assign(PurchaseUI, headerMultiSelectMixin('purchase', PURCHASE_MULTI_FILTERS, 'renderSupplier'));
 // 多选面板选项来源用采购自己的富数据（getMyRichData 中已计算好 categoryDisplay 等派生字段）
@@ -7305,10 +7327,10 @@ PurchaseUI._hmGetSourceData = function () {
 const PURCHASE_NUM_FILTERS = [
   { prop: 'octTargetSupFilter', col: 'oct-target-sup', field: 'octTargetSup', label: '202610目标' },
   { prop: 'novTargetSupFilter', col: 'nov-target-sup', field: 'novTargetSup', label: '202611目标' },
-  { prop: 'pendingComboFilter', col: 'pending-combo', field: 'octPendingBoxCombo', label: '11月待交付箱单-组合配件' },
-  { prop: 'pendingFilter', col: 'pending', field: 'octPendingBox', label: '11月待交付箱单' },
-  { prop: 'octSpotBoxFilter', col: 'oct-spot-box', field: 'octSpotBox', label: '11月现货箱单' },
-  { prop: 'octDeliverableFilter', col: 'oct-deliverable', field: 'octDeliverable', label: '11月可交数量' },
+  { prop: 'pendingComboFilter', col: 'pending-combo', field: 'octPendingBoxCombo', label: MONTH_NOW + '待交付箱单-组合配件' },
+  { prop: 'pendingFilter', col: 'pending', field: 'octPendingBox', label: MONTH_NOW + '待交付箱单' },
+  { prop: 'octSpotBoxFilter', col: 'oct-spot-box', field: 'octSpotBox', label: MONTH_NOW + '现货箱单' },
+  { prop: 'octDeliverableFilter', col: 'oct-deliverable', field: 'octDeliverable', label: MONTH_NOW + '可交数量' },
 ];
 Object.assign(PurchaseUI, numericFilterMixin('purchase', PURCHASE_NUM_FILTERS, 'renderSupplier'));
 
