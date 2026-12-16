@@ -137,7 +137,7 @@ body { font-family: -apple-system, "Microsoft YaHei", "Segoe UI", sans-serif; ba
 .home-section-header { text-align: center; }
 .home-section-header h3 { font-size: 30px; font-weight: 700; color: #1e293b; margin-bottom: 8px; }
 .home-section-header p { font-size: 14px; color: #64748b; }
-.role-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; max-width: 840px; width: 100%; }
+.role-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; max-width: 640px; width: 100%; }
 .role-leaderboard-fixed { width: 100%; max-width: 1120px; display: flex; justify-content: center; padding: 0 16px; }
 .home-yesterday-title { font-size: 22px; font-weight: 700; color: #1e293b; text-align: center; margin-top: 48px; }
 .home-yesterday-leaderboard { width: 100%; max-width: 1120px; display: flex; justify-content: center; padding: 0 16px; margin-top: 20px; }
@@ -497,6 +497,7 @@ th:hover .col-filter-btn, .col-filter-btn:hover, .col-filter-btn.col-filter-acti
 .data-table .editable:hover { background: #fef3c7; }
 .ovr-badge { color: #0284c7; font-size: 11px; margin-left: 2px; vertical-align: middle; }
 .data-table .clickable { color: var(--primary); cursor: pointer; text-decoration: underline; }
+.data-table .stock-link { font-weight: 700; }
 .data-table .highlight-row { background: #eff6ff; }
 
 /* 冻结列（渠道/SKU/采购员） */

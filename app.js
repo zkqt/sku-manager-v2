@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261110v280';
+const APP_CODE_VERSION = '20261216v281';
 console.log('[App] code version:', APP_CODE_VERSION);
 (function checkDataVersion() {
   try {
@@ -266,60 +266,11 @@ const Screen = {
   }
 };
 
-// ===== 排行榜：Hero 右上角今日榜 + 角色区下方昨日榜 =====
+// ===== 首页元信息（排行榜已下线，仅保留数据更新时间） =====
 function renderLeaderboard(mode) {
-  mode = mode || 'all';
-  // 刷新数据更新时间（Hero 容器）
   const d = Store.getLastUpdateDate();
-  const dateText = d || '--';
   const homeDate = $('#home-update-date');
-  if (homeDate) homeDate.textContent = dateText;
-  const yesterday = Store.nagLeaderboard('yesterday');
-  const today = Store.nagLeaderboard('today');
-
-  const renderBoard = (entries, label, icon, theme) => {
-    if (entries.length === 0) return `<div class="leaderboard-card ${theme}"><div class="leaderboard-card-title"><span class="leaderboard-icon">${icon}</span>${label}</div><div class="leaderboard-empty">暂无数据</div></div>`;
-    const top3 = entries.slice(0, 3);
-    const rest = entries.slice(3, 10);
-    const rankColor = ['gold', 'silver', 'bronze'];
-    const podium = top3.map((e, i) => {
-      const name = escapeHtml(e[0]); const count = e[1];
-      const isFirst = i === 0;
-      return `<div class="podium-item podium-${rankColor[i]} ${isFirst ? 'podium-first' : ''}">
-        <div class="podium-rank">${isFirst ? '👑' : ['🥇', '🥈', '🥉'][i]}</div>
-        <div class="podium-info">
-          <div class="podium-name">${name}</div>
-          <div class="podium-count">${count}${isFirst ? '<span>次</span>' : ''}</div>
-        </div>
-      </div>`;
-    }).join('');
-    const list = rest.map((e, i) => {
-      const name = escapeHtml(e[0]); const count = e[1];
-      const rank = i + 4;
-      return `<div class="leader-row"><span class="leader-row-rank">${rank}</span><span class="leader-row-name">${name}</span><span class="leader-row-count">${count}</span></div>`;
-    }).join('');
-    return `<div class="leaderboard-card ${theme}">
-      <div class="leaderboard-card-title"><span class="leaderboard-icon">${icon}</span>${label}</div>
-      <div class="leaderboard-podium">${podium}</div>
-      ${rest.length ? `<div class="leaderboard-list">${list}</div>` : ''}
-    </div>`;
-  };
-
-  // Hero 区：今日榜
-  const todayHtml = '<div class="leaderboards-row">' +
-    renderBoard(today.buyers, '今日人气王', '🔥', 'theme-red') +
-    renderBoard(today.users, '今日催更王', '⚡', 'theme-yellow') +
-    '</div>';
-  const heroEl = $('#home-hero-leaderboard');
-  if (heroEl) heroEl.innerHTML = todayHtml;
-
-  // 角色选择区下方：昨日榜
-  const yesterdayHtml = '<div class="leaderboards-row">' +
-    renderBoard(yesterday.buyers, '昨日人气王', '🔥', 'theme-red') +
-    renderBoard(yesterday.users, '昨日催更王', '⚡', 'theme-yellow') +
-    '</div>';
-  const yesterdayEl = $('#home-yesterday-leaderboard');
-  if (yesterdayEl) yesterdayEl.innerHTML = yesterdayHtml;
+  if (homeDate) homeDate.textContent = d || '--';
 }
 
 // ===== 弹窗 =====
@@ -405,7 +356,7 @@ window.clearSkuBatch = clearSkuBatch;
 const USAGE_GUIDE_KEY = 'skuv2_usage_guide';
 const USAGE_GUIDE_DEFAULT = [
   '1. 鼠标移动到表头即可点击筛选',
-  '2. 供应商库存即为现货库存',
+  '2. 现货库存来自管理员上传的「NS订单和供应商库存差异」表，按 SKU 汇总呆滞件；点击数字可查看供应商编码明细',
   '3. 国内订单指采购下在供应商的订单，物流未处理部分包括在内',
 ].join('\n');
 
@@ -687,6 +638,7 @@ const SYNC_TYPES = [
   { key: 'sales', label: '销量库存大表（云端同步·增量更新）' },
   { key: 'ops_detail', label: '运营看板明细（云端同步·增量更新）' },
   { key: 'est_sales', label: '预估销量（云端同步·增量更新）' },
+  { key: 'ns_stock', label: 'NS订单和供应商库存差异（云端同步）' },
   { key: 'delivery', label: '发货明细（可云端同步）', defaultOff: true },
   { key: 'supplier', label: '供应商追踪' },
   { key: 'cancel', label: '取消/退货' },
@@ -1332,7 +1284,7 @@ const Sync = {
       // 9月交付字段已统一从销量大表(sales)获取，运营/计划不再依赖发货明细(delivery)；
       // 故自动刷新不再拉取体积较大的 delivery（约7.4MB），显著加快页面打开速度。
       // delivery 仍可由管理员手动上传/同步，仅在需要时按需使用。
-      if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel');
+      if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock');
       if (currentRole === 'purchase') types.push('supplier', 'replenish', 'sales');
     }
     try {
@@ -1418,7 +1370,7 @@ const Sync = {
     if (isAdmin) {
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent });
     } else {
-      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'supplier', 'cancel', 'replenish'];
+      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish'];
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, only: critical });
     }
     hideGlobalLoading();
@@ -1430,7 +1382,7 @@ const Sync = {
       showToast('✓ 已从云端加载数据', 'success');
       // 后台补齐其余非关键表，不阻塞首屏；auto-refresh 后续也会持续校准
       if (!isAdmin) {
-        const rest = SYNC_TYPES.filter(t => !t.localOnly && !t.hidden && !['personnel','nags','sales','ops_detail','est_sales','supplier','cancel','replenish'].includes(t.key)).map(t => t.key);
+        const rest = SYNC_TYPES.filter(t => !t.localOnly && !t.hidden && !['personnel','nags','sales','ops_detail','est_sales','ns_stock','supplier','cancel','replenish'].includes(t.key)).map(t => t.key);
         if (rest.length) this.pull({ silent: true, only: rest }).catch(e => debugLog('[Sync] 后台补齐其余表失败(忽略): ' + (e && e.message)));
       }
     }
@@ -1471,7 +1423,7 @@ const Store = {
   _set(k, v) {
     this._memCache.delete(this._key(k));
     // 合并源数据（销售/发货/供应商/取消）变化时，自增版本号，使 Merger 缓存失效
-    if (k === 'data_sales' || k === 'data_delivery' || k === 'data_supplier' || k === 'data_cancel' || k === 'data_est_sales') {
+    if (k === 'data_sales' || k === 'data_delivery' || k === 'data_supplier' || k === 'data_cancel' || k === 'data_est_sales' || k === 'data_ns_stock') {
       this._mergeVersion++;
     }
     // 供应商/交付明细/国内即时库存变化时才自增“采购富数据版本”，供 PurchaseUI 缓存失效（避免无关数据变更也重算）
@@ -1871,7 +1823,7 @@ const Store = {
 
   clearAll() {
     this._memCache.clear();
-    ['sales', 'ops_detail', 'est_sales', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
+    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
       localStorage.removeItem(this._key('data_' + t));
     });
     localStorage.removeItem(this._key('personnel'));
@@ -1890,6 +1842,7 @@ const Store = {
       replenish: this.getData('replenish'),
       ops_detail: this.getData('ops_detail'),
       est_sales: this.getData('est_sales'),
+      ns_stock: this.getData('ns_stock'),
       whitelist: this.getData('whitelist'), deliveryFirst: this.getDeliveryFirst(),
       deliveryDiff: this.getData('delivery_diff'),
       personnel: this.getPersonnel(), history: this.getHistory(),
@@ -1907,6 +1860,7 @@ const Store = {
     ['sales', 'delivery', 'supplier', 'cancel', 'replenish'].forEach(t => { if (data[t]) this.setData(t, data[t]); });
     if (data.ops_detail) this.setData('ops_detail', data.ops_detail);
     if (data.est_sales) this.setData('est_sales', data.est_sales);
+    if (data.ns_stock) this.setData('ns_stock', data.ns_stock);
     if (data.whitelist) this.setData('whitelist', data.whitelist);
     if (data.deliveryFirst) this.setDeliveryFirst(data.deliveryFirst);
     if (data.deliveryDiff) this.setData('delivery_diff', data.deliveryDiff);
@@ -2232,6 +2186,18 @@ const ExcelParser = {
       const rows = this.getRows(sheet);
       const result = this.extractData(rows, sn);
       const mapped = this.mapCancel(result.data);
+      return { headers: result.headers, data: mapped, count: mapped.length };
+    }
+
+    // NS订单和供应商库存差异：只读「供应商库存和NS订单差异」sheet，表头固定在第2行
+    if (fileType === 'ns_stock') {
+      const sn = wb.SheetNames.find(n => /供应商库存|NS/i.test(n)) || wb.SheetNames[0];
+      const sheet = wb.Sheets[sn];
+      const rows = this.getRows(sheet);
+      const result = rows.length > 1
+        ? this._extractWithHeader(rows.slice(1), 0, sn)
+        : this.extractData(rows, sn);
+      const mapped = this.mapNsStock(result.data);
       return { headers: result.headers, data: mapped, count: mapped.length };
     }
 
@@ -2725,6 +2691,23 @@ const ExcelParser = {
     });
   },
 
+  // --- NS订单和供应商库存差异：只取 采购负责人/供应商编码/SKU/呆滞(件) ---
+  mapNsStock(data) {
+    return data.map(obj => {
+      const get = (kws) => this.getField(obj, kws);
+      const sku = String(get(['SKU']) || '').trim();
+      const qtyRaw = get(['呆滞（件）', '呆滞(件)', '呆滞件', '呆滞']);
+      const qty = parseFloat(String(qtyRaw == null ? '' : qtyRaw).replace(/,/g, ''));
+      return {
+        buyer: String(get(['采购负责人', '采购员', '负责人']) || '').trim(),
+        supplierCode: String(get(['供应商编码', '供应商代码', '供应商编号']) || '').trim(),
+        sku,
+        channelSku: sku,
+        stockQty: isNaN(qty) ? 0 : qty,
+      };
+    }).filter(r => r.sku);
+  },
+
   // --- 需补订单 ---
   mapReplenish(data) {
     debugLog('[mapReplenish] 输入' + data.length + '行');
@@ -3165,6 +3148,7 @@ const Merger = {
     const cancel = Store.getData('cancel');
     const opsDetail = Store.getData('ops_detail');
     const estSales = Store.getData('est_sales');
+    const nsStock = Store.getData('ns_stock');
 
     // 构建运营看板明细索引（按 渠道+SKU+FBA+组合+PO+国家 精确匹配）
     const opsDetailMap = {};
@@ -3173,6 +3157,17 @@ const Merger = {
     // 构建预估销量索引（按 渠道+SKU+FBA+组合+国家 精确匹配，无PO维度）
     const estSalesMap = {};
     (estSales || []).forEach(e => { estSalesMap[estSalesKey(e)] = e; });
+
+    // NS 差异表：按 SKU 聚合呆滞件为现货库存，并保留行明细供点击查看供应商编码
+    const nsStockMap = {};
+    (nsStock || []).forEach(r => {
+      const sk = normalizeText(String(r.sku || r.channelSku || ''));
+      if (!sk) return;
+      if (!nsStockMap[sk]) nsStockMap[sk] = { total: 0, rows: [] };
+      const qty = parseFloat(r.stockQty);
+      if (!isNaN(qty)) nsStockMap[sk].total += qty;
+      nsStockMap[sk].rows.push(r);
+    });
 
     // 构建发货交付索引 - 双重索引：joinKey和skuKey
     const deliveryJoinMap = {};
@@ -3243,6 +3238,7 @@ const Merger = {
         const nums = cRows.map(r => parseFloat(r.cancelSupplierStock)).filter(v => !isNaN(v));
         return nums.length ? nums.reduce((a, b) => a + b, 0) : '';
       };
+      const ns = nsStockMap[sk];
 
       return {
         ...s,
@@ -3263,6 +3259,8 @@ const Merger = {
         // 显示名称：优先用 sales 标定的 displayName；老数据未填时，从 supplier 表的 displayName/category 兜底，再回退到 sales 自身的品类字段
         displayName: s.displayName || firstAgg('displayName') || firstAgg('category') || s.catL1 || s.bigCategory || s.catL2 || '',
         cancelSupplierStock: cancelStockAgg(),
+        spotStock: ns ? ns.total : '',
+        _spotStockRows: ns ? ns.rows : [],
         augSpotBox: firstAgg('augSpotBox'),
         augDeliverable: numAgg('augDeliverable'),
         augDeliveryDate: firstAgg('augDeliveryDate'),
@@ -3336,7 +3334,7 @@ const Merger = {
 
 // ===== 列配置 =====
 const COLS = {
-  // 运营视图列（含优先级、供应商库存、催更按钮）
+  // 运营视图列（v281：移除原供应商库存/现货箱单/可交/交期/采购备注，改为 NS 差异表现货库存）
   operation: [
     { f: 'channel', l: '渠道', filter: 'multi', filterKey: 'channel', filterField: 'channel' },
     { f: 'channelSku', l: '渠道SKU' },
@@ -3345,18 +3343,17 @@ const COLS = {
     { f: 'priority', l: '优先级', filter: 'multi', filterKey: 'priority', filterField: 'priority' },
     { f: 'country', l: '目的国家', filter: 'multi', filterKey: 'country', filterField: 'country' },
     { f: 'opManager', l: '运营负责人', filter: 'multi', filterKey: 'op-manager', filterField: 'opManager' },
-    { f: 'priorityBuyer', l: '采购员', click: 'buyer', nag: true, filter: 'multi', filterKey: 'buyer', filterField: 'priorityBuyer' },
+    { f: 'priorityBuyer', l: '采购员', click: 'buyer', filter: 'multi', filterKey: 'buyer', filterField: 'priorityBuyer' },
     { f: 'planManager', l: '计划负责人' },
     { f: 'sepEstSales', l: '11月预估销量' },
     { f: 'overseasStock', l: '海外仓库存(T-2)' },
     { f: 'inTransit', l: '在途(T-2)' },
     { f: 'domesticStock', l: '国内实仓(T-2)' },
     { f: 'domesticOrder', l: '国内订单' },
-    { f: 'cancelSupplierStock', l: '供应商库存' },
+    { f: 'spotStock', l: '现货库存', filter: 'numeric', filterKey: 'spot-stock', filterField: 'spotStock' },
     { f: 'stockoutDate', l: '预计断货日期', filter: 'multi', filterKey: 'stockout-date', filterField: 'stockoutDate' },
     { f: 'nextBatchDate', l: '最近批次预计到货日期', filter: 'multi', filterKey: 'next-batch-date', filterField: 'nextBatchDate' },
     { f: 'nextBatchQty', l: '最近批次数量', filter: 'numeric', filterKey: 'next-batch-qty', filterField: 'nextBatchQty' },
-    { f: 'augSpotBox', l: '11月现货箱单' },
     { f: 'availableDays', l: '可售天数' },
     { f: 'augTarget', l: '11月目标(T-2)', filter: 'numeric', filterKey: 'aug-target', filterField: 'augTarget' },
     { f: 'deliveryQty', l: '交付数量', filter: 'numeric', filterKey: 'delivery-qty', filterField: 'deliveryQty' },
@@ -3366,9 +3363,6 @@ const COLS = {
     { f: 'loading', l: '装柜中' },
     { f: 'waitShip', l: '待发货' },
     { f: 'logisticsPending', l: '物流未处理' },
-    { f: 'sepDeliverable', l: '11月可交数量', filter: 'numeric', filterKey: 'sep-deliverable', filterField: 'sepDeliverable' },
-    { f: 'sepDeliveryDate', l: '11月交期', filter: 'multi', filterKey: 'sep-delivery-date', filterField: 'sepDeliveryDate' },
-    { f: 'sepRemark', l: '11月采购备注', filter: 'multi', filterKey: 'sep-remark', filterField: 'sepRemark' },
     { f: 'stockHealthStatus', l: '库存健康状态', filter: 'multi', filterKey: 'stock-health-status', filterField: 'stockHealthStatus' },
   ],
 
@@ -3382,7 +3376,7 @@ const COLS = {
     { f: 'country', l: '目的国家', filter: 'multi', filterKey: 'country', filterField: 'country' },
     { f: 'planManager', l: '计划负责人', filter: 'multi', filterKey: 'plan-manager', filterField: 'planManager' },
     { f: 'opManager', l: '运营负责人', filter: 'multi', filterKey: 'op-manager', filterField: 'opManager' },
-    { f: 'priorityBuyer', l: '采购员', click: 'buyer', nag: true, filter: 'multi', filterKey: 'buyer', filterField: 'priorityBuyer' },
+    { f: 'priorityBuyer', l: '采购员', click: 'buyer', filter: 'multi', filterKey: 'buyer', filterField: 'priorityBuyer' },
     { f: 'sepEstSales', l: '11月预估销量' },
     { f: 'overseasStock', l: '海外仓库存(T-2)' },
     { f: 'inTransit', l: '在途(T-2)' },
@@ -3555,23 +3549,17 @@ function renderExpandableTable(cols, data, opts) {
       const val = row[c.f] ?? '';
       const freezeStyle = c.freeze ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8}"` : '';
       if (c.click === 'buyer') {
-        const sku = escapeHtml(row.channelSku || '');
         const buyer = escapeHtml(val);
         const buyerJs = escapeJsString(val || '');
         const buyerClick = opts.clickHandler || 'OperationUI.showBuyerDetails';
-        let inner = `<span class="clickable" onclick="${buyerClick}('${escapeJsString(row.channelSku || '')}', '${buyerJs}')">${buyer || '-'}</span>`;
-        if (c.nag && val) {
-          const role = opts.role || 'op';
-          // 方案2：催更对象以“供应商追踪表里该SKU对应的工厂采购员”为准（而非列表显示的priorityBuyer）
-          const state = skuNagState(row.channelSku, val, role);
-          if (state === 'all') {
-            inner += ` <button type="button" class="nag-btn nagged" disabled="disabled" title="已催更该SKU对应的工厂采购员">✓催</button>`;
-          } else {
-            const pbJs = escapeJsString(val || '');
-            inner += ` <button type="button" class="nag-btn" title="催更该SKU对应的工厂采购员" onclick="nagSupplierBuyers('${escapeJsString(row.channelSku || '')}','${escapeJsString(role)}',this,'${pbJs}')">⚡催</button>`;
-          }
-        }
+        const inner = `<span class="clickable" onclick="${buyerClick}('${escapeJsString(row.channelSku || '')}', '${buyerJs}')">${buyer || '-'}</span>`;
         html += `<td ${freezeStyle}>${inner}</td>`;
+      } else if (c.f === 'spotStock') {
+        const skuJs = escapeJsString(row.channelSku || '');
+        const shown = (val === '' || val === null || val === undefined)
+          ? '-'
+          : `<span class="clickable stock-link" onclick="showSpotStockDetails('${skuJs}')" title="点击查看供应商编码明细">${escapeHtml(val)}</span>`;
+        html += `<td ${freezeStyle}>${shown}</td>`;
       } else if (c.edit && opts.editable) {
         html += `<td class="editable ${c.freeze ? 'frozen' : ''}" ${c.freeze ? `style="left:${freezeOffsets[ci] || 0}px;z-index:8"` : ''} onclick="${opts.editHandler || 'PurchaseUI.startEdit'}(${ri}, '${c.f}', this)" title="点击编辑">${escapeHtml(val) || '<span style="color:#ccc">点击编辑</span>'}</td>`;
       } else if (c.html) {
@@ -4210,7 +4198,7 @@ const AdminUI = {
 
   renderUploadSummary() {
     const types = [
-      { key: 'sales', label: '销量库存大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'delivery', label: '发货交付明细' },
+      { key: 'sales', label: '销量库存大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' }, { key: 'delivery', label: '发货交付明细' },
       { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
       { key: 'replenish', label: '需补订单' },
       { key: 'goods', label: '货品表' },
@@ -4224,7 +4212,7 @@ const AdminUI = {
   },
 
   updateDataStatus() {
-    const total = ['sales', 'ops_detail', 'est_sales', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
+    const total = ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
     const lastUpd = Store.getLastUpdateText();
     const el = $('#admin-data-status');
     if (el) el.innerHTML = `共 <strong>${total}</strong> 条　|　<span style="color:var(--text-muted)">最后更新: ${lastUpd}</span>`;
@@ -4235,7 +4223,7 @@ const AdminUI = {
   renderUpdateTimes() {
     const u = Store.getUpdateTimes();
     const types = [
-      { key: 'sales', label: '销量大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'delivery', label: '发货交付' },
+      { key: 'sales', label: '销量大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' }, { key: 'delivery', label: '发货交付' },
       { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
       { key: 'replenish', label: '需补订单' },
       { key: 'goods', label: '货品表' },
@@ -5206,7 +5194,7 @@ const PurchaseUI = {
     ]);
     const cols = [
       { f: 'category', l: '品类' },
-      { f: 'buyer', l: '采购员', click: 'buyer', nag: true },
+      { f: 'buyer', l: '采购员', click: 'buyer' },
       ...COLS.supplier.filter(c => CAT_TAB_FIELDS.has(c.f)).map(c => ({ ...c, edit: false })),
     ];
     const html = renderExpandableTable(cols, pageData, {
@@ -7131,6 +7119,33 @@ const OperationUI = {
   }
 };
 
+// 点击运营看板「现货库存」数字：展示该 SKU 的供应商编码 / 采购负责人 / 呆滞件明细
+function showSpotStockDetails(channelSku) {
+  const skuNorm = normalizeText(channelSku || '');
+  const rows = Store.getData('ns_stock').filter(r => normalizeText(r.sku || r.channelSku || '') === skuNorm);
+  if (!rows.length) {
+    Modal.show('SKU: ' + (channelSku || '-') + ' 的现货库存明细', '<p style="color:var(--text-muted)">暂无 NS 差异表数据</p>');
+    return;
+  }
+  const byCode = {};
+  rows.forEach(r => {
+    const code = String(r.supplierCode || '').trim() || '（空）';
+    if (!byCode[code]) byCode[code] = { code, qty: 0, buyers: new Set() };
+    const qty = parseFloat(r.stockQty);
+    if (!isNaN(qty)) byCode[code].qty += qty;
+    if (r.buyer) byCode[code].buyers.add(String(r.buyer).trim());
+  });
+  const details = Object.values(byCode).sort((a, b) => a.code.localeCompare(b.code, 'zh-CN'));
+  const total = details.reduce((sum, d) => sum + d.qty, 0);
+  let body = `<p style="margin-bottom:12px;color:var(--text-muted)">SKU: <strong>${escapeHtml(channelSku || '-')}</strong>　|　现货库存合计: <strong>${escapeHtml(total)}</strong></p>`;
+  body += '<div class="table-scroll"><table class="data-table"><thead><tr><th>供应商编码</th><th>采购负责人</th><th>现货库存（呆滞件）</th></tr></thead><tbody>';
+  details.forEach(d => {
+    body += `<tr><td>${escapeHtml(d.code)}</td><td>${escapeHtml([...d.buyers].join('、'))}</td><td>${escapeHtml(d.qty)}</td></tr>`;
+  });
+  body += '</tbody></table></div>';
+  Modal.show('SKU: ' + (channelSku || '-') + ' 的现货库存明细', body);
+}
+
 // 计划/运营页接入 Excel 数值筛选（表头触发：9月目标、剩余交付）
 const PLAN_OP_NUM_FILTERS = [
   { prop: 'augTargetFilter', col: 'aug-target', field: 'augTarget', label: '11月目标(T-2)' },
@@ -7140,8 +7155,12 @@ const PLAN_OP_NUM_FILTERS = [
   { prop: 'sepDeliverableFilter', col: 'sep-deliverable', field: 'sepDeliverable', label: '11月可交数量' },
   { prop: 'nextBatchQtyFilter', col: 'next-batch-qty', field: 'nextBatchQty', label: '最近批次数量' },
 ];
+// v281：运营看板已移除「11月可交数量」，改筛新增的「现货库存」；计划看板保持不变
+const OP_NUM_FILTERS = PLAN_OP_NUM_FILTERS
+  .filter(d => d.prop !== 'sepDeliverableFilter')
+  .concat([{ prop: 'spotStockFilter', col: 'spot-stock', field: 'spotStock', label: '现货库存' }]);
 Object.assign(PlanUI, numericFilterMixin('plan', PLAN_OP_NUM_FILTERS, 'renderOverview'));
-Object.assign(OperationUI, numericFilterMixin('op', PLAN_OP_NUM_FILTERS, 'renderTable'));
+Object.assign(OperationUI, numericFilterMixin('op', OP_NUM_FILTERS, 'renderTable'));
 
 // ===== 表头搜索筛选（运营/计划：显示名称/9月交期/采购备注；采购：品类）——可输入关键词实时过滤 =====
 // 与多选/数值筛选同构：COLS 声明 filter:'search'，openHeaderFilter 路由到 openSearchFilterPanel
@@ -7256,8 +7275,6 @@ const OP_MULTI_FILTERS = [
   { col: 'buyer', prop: 'buyerFilter', field: 'priorityBuyer', label: '采购员' },
   { col: 'stockout-date', prop: 'stockoutDateFilter', field: 'stockoutDate', label: '预计断货日期' },
   { col: 'next-batch-date', prop: 'nextBatchDateFilter', field: 'nextBatchDate', label: '最近批次预计到货日期' },
-  { col: 'sep-delivery-date', prop: 'sepDeliveryDateFilter', field: 'sepDeliveryDate', label: '11月交期' },
-  { col: 'sep-remark', prop: 'sepRemarkFilter', field: 'sepRemark', label: '11月采购备注' },
   { col: 'stock-health-status', prop: 'stockHealthStatusFilter', field: 'stockHealthStatus', label: '库存健康状态' },
 ];
 Object.assign(PlanUI, headerMultiSelectMixin('plan', PLAN_MULTI_FILTERS, 'renderOverview', 'planManager'));
@@ -7308,6 +7325,11 @@ let currentUserName = ''; // 当前登录用户名（全局唯一，解决切换
 const roleLabels = { admin: '管理员', purchase: '采购', plan: '计划', operation: '运营' };
 
 function handleRoleLogin(role) {
+  if (role === 'purchase') {
+    showToast('采购入口已关闭', 'warn');
+    Screen.show('screen-role');
+    return;
+  }
   if (role === 'admin') {
     Screen.show('screen-admin-login');
     $('#admin-pwd').focus();
@@ -7400,6 +7422,10 @@ function clearAllFilterDomInputs() {
 }
 
 function enterWorkbench(role, name) {
+  if (role === 'purchase') {
+    Screen.show('screen-role');
+    return;
+  }
   currentUserName = name;
   // 进入任一工作台前先清空筛选，保证每个账号从干净状态开始（不继承上一个账号的筛选）
   clearAllFilterDomInputs();

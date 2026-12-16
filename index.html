@@ -9,16 +9,16 @@
   <title>供应链协同管理系统</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preload" as="image" href="hero-bg.jpg" type="image/jpeg">
-  <link rel="stylesheet" href="style.css?v=20261110v280">
+  <link rel="stylesheet" href="style.css?v=20261216v281">
   <!-- 依赖本地化 + defer 延迟加载：库脚本不再阻塞首屏渲染，主页(Hero/角色卡)可秒出；Excel 解析/云端同步用到的库在后台下载 -->
-  <script defer src="supabase.min.js?v=20261110v280"></script>
+  <script defer src="supabase.min.js?v=20261216v281"></script>
   <script defer>if(typeof window.supabase==='undefined'){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';document.head.appendChild(s);}</script>
-  <script defer src="lz-string.min.js?v=20261110v280"></script>
+  <script defer src="lz-string.min.js?v=20261216v281"></script>
   <script defer>if(typeof window.LZString==='undefined'){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js';document.head.appendChild(s);}</script>
 </head>
 <body>
   <div id="app">
-    <!-- ===== 主页（Hero + 角色选择 + 排行榜） ===== -->
+    <!-- ===== 主页（Hero + 角色选择） ===== -->
     <div id="screen-role" class="screen active">
       <section class="home-hero">
         <div class="home-hero-bg"></div>
@@ -34,7 +34,6 @@
             </button>
           </div>
         </nav>
-        <aside id="home-hero-leaderboard" class="home-hero-leaderboard" aria-label="今日排行榜"></aside>
         <div class="home-hero-content">
           <div class="home-update-badge">
             <span class="dot"></span>
@@ -68,13 +67,7 @@
             <span class="role-icon">📋</span>
             <span class="role-name">计划</span>
           </div>
-          <div class="role-card" data-role="purchase">
-            <span class="role-icon">🛒</span>
-            <span class="role-name">采购</span>
-          </div>
         </div>
-        <div class="home-yesterday-title">昨日排行榜</div>
-        <div id="home-yesterday-leaderboard" class="home-yesterday-leaderboard" aria-label="昨日排行榜"></div>
       </section>
     </div>
 
@@ -88,7 +81,7 @@
       </div>
     </div>
 
-    <!-- ===== 姓名登录（采购/计划/运营） ===== -->
+    <!-- ===== 姓名登录（计划/运营） ===== -->
     <div id="screen-name-login" class="screen">
       <div class="login-box-simple">
         <h2 id="name-login-title">请输入姓名</h2>
@@ -216,6 +209,18 @@
               <input type="checkbox" id="ov-cancel" checked> 覆盖上传（清空旧数据，只保留本次文件）
             </label>
             <span class="upload-status" id="status-cancel"></span>
+          </div>
+          <div class="upload-zone" data-filetype="ns_stock">
+            <h3>📦 NS订单和供应商库存差异（云端同步）</h3>
+            <p class="upload-desc">只取「采购负责人 / 供应商编码 / SKU / 呆滞(件)」；按 SKU 汇总呆滞件为「现货库存」，点击运营看板中的现货库存数字可查看供应商编码明细。</p>
+            <label class="file-label">
+              <input type="file" accept=".xlsx,.xls" onchange="AdminUI.handleUpload('ns_stock', this.files[0])">
+              <span class="btn-primary btn-sm">选择文件</span>
+            </label>
+            <label class="checkbox-inline" style="display:block;margin-top:8px;font-size:12px;color:var(--text-muted);cursor:pointer;">
+              <input type="checkbox" id="ov-ns_stock" checked> 覆盖上传（清空旧数据，只保留本次文件）
+            </label>
+            <span class="upload-status" id="status-ns_stock"></span>
           </div>
           <div class="upload-zone" data-filetype="replenish">
             <h3>📝 需补订单</h3>
@@ -557,8 +562,8 @@
     <!-- Toast -->
     <div id="toast" class="toast"></div>
   </div>
-  <script defer src="config.js?v=20261110v280"></script>
-  <script defer src="sync_config.js?v=20261110v280"></script>
-  <script defer src="app.js?v=20261110v280"></script>
+  <script defer src="config.js?v=20261216v281"></script>
+  <script defer src="sync_config.js?v=20261216v281"></script>
+  <script defer src="app.js?v=20261216v281"></script>
 </body>
 </html>
