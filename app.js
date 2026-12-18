@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261218v286';
+const APP_CODE_VERSION = '20261218v287';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1937,13 +1937,11 @@ function xlsxWriteFile(wb, fname) {
     catch (e) { console.error('[xlsxWriteFile]', e); showToast('导出失败：' + (e && e.message)); }
   }).catch(e => { console.error('[xlsxWriteFile] 加载失败', e); showToast('Excel 组件加载失败，请稍后重试'); });
 }
-// v285：取消首屏后自动预下载 xlsx(881KB)，改为真正按需加载（上传/导出时 ensureXLSX 兜底），避免抢占首屏带宽拖慢刷新
-// 保留空闲预加载但延后到 4 秒且仅在用户无操作期间，进一步降低对首屏的影响
-window.addEventListener('load', () => {
-  setTimeout(() => {
-    if (!window.XLSX && !_xlsxPromise) ensureXLSX();
-  }, 4000);
-});
+// v287：Excel 组件(881KB)改为"进入工作台后空闲预加载"；角色选择页绝不下载，避免刷新首屏被大文件拖慢。
+// 上传/导出路径本身有 ensureXLSX 兜底，即使这里没触发也不影响功能。
+function preloadXLSXWhenIdle() {
+  _idle(() => { if (!window.XLSX && !_xlsxPromise) ensureXLSX(); });
+}
 
 // ===== Excel 解析器（支持多行表头+多Sheet） =====
 const ExcelParser = {
@@ -7996,6 +7994,10 @@ function enterWorkbench(role, name) {
     Screen.show('screen-forecast');
     ForecastUI.init(name);
   }
+  // v287：进入工作台后才启动定时自动刷新 + 拉取共享元信息（角色选择页不需要，避免首屏并发请求）
+  try { Sync.startAutoRefresh(25000); } catch (e) {}
+  try { loadSharedMetaOnce(); } catch (e) {}
+  try { preloadXLSXWhenIdle(); } catch (e) {}
   // 后台自动拉取云端数据（仅当本地无云端数据表时），不阻塞登录
   maybeAutoPull();
 }
@@ -8317,6 +8319,20 @@ function scrollToRoles() {
 }
 
 // ===== 初始化 =====
+// ===== v287 首屏性能：把"角色选择页用不到"的云端请求/大组件下载推迟到浏览器空闲或进入工作台后 =====
+// 角色选择页只需渲染本地 static HTML + 读取本地缓存的更新时间，不应发任何 Supabase 请求或下载 881KB 的 Excel 组件。
+let _startupCloudLoaded = false;
+function loadSharedMetaOnce() {
+  if (_startupCloudLoaded) return;
+  _startupCloudLoaded = true;
+  try { loadUsageGuideFromCloud(); } catch (e) {}
+  try { loadAnnouncementFromCloud(); } catch (e) {}
+  try { loadOperationAnnouncementFromCloud(); } catch (e) {}
+}
+const _idle = (window.requestIdleCallback)
+  ? (fn) => requestIdleCallback(fn, { timeout: 6000 })
+  : (fn) => setTimeout(fn, 2500);
+
 document.addEventListener('DOMContentLoaded', () => {
   // 页面加载时初始化 Sync（若内置/本地有配置则自动连云端），避免重复调用；登录后若本地无数据再后台自动拉取。
   Sync.init();
@@ -8334,14 +8350,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   } catch (e) {}
   // 2026-08-17：人员名单改为手动维护，启动时不再从销量/供应商/白名单中自动提取人员
-  // 启动后台定时自动刷新（每 25 秒）：让其他电脑的改动能在这台电脑自动反映（交期/供应商/催更榜）
-  Sync.startAutoRefresh(25000);
-  // 启动后拉取云端最新使用说明（管理员编辑后所有用户同步看到）
-  loadUsageGuideFromCloud();
-  // 启动后拉取云端最新采购滚动条公告
-  loadAnnouncementFromCloud();
-  // 启动后拉取云端最新运营滚动条公告
-  loadOperationAnnouncementFromCloud();
+  // v287：角色选择页不启动 25 秒轮询、不发云端请求；这些只在进入工作台后按需启用（见 enterWorkbench）
+  // 启动后拉取云端最新使用说明 / 公告：推迟到浏览器空闲，避免在角色页抢首屏带宽
+  _idle(loadSharedMetaOnce);
   $$('.role-card').forEach(card => card.addEventListener('click', () => handleRoleLogin(card.dataset.role)));
   $('#btn-admin-login').addEventListener('click', handleAdminLogin);
   $('#admin-pwd').addEventListener('keydown', e => { if (e.key === 'Enter') handleAdminLogin(); });
