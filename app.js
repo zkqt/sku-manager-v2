@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261218v290';
+const APP_CODE_VERSION = '20261218v291';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1921,12 +1921,16 @@ function ensureXLSX() {
       s.onerror = fail;
       document.head.appendChild(s);
     };
-    const fallback = () => tryLoad('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+    // v291：优先从 jsDelivr 仓库镜像加载(快)，失败再试通用 xlsx CDN，最后才回退本站
+    const cdnGeneric = () => tryLoad('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
       () => window.XLSX ? resolve() : reject(new Error('XLSX 加载失败')),
       () => reject(new Error('XLSX CDN 加载失败')));
-    tryLoad('xlsx.full.min.js?v=20260909v250',
-      () => window.XLSX ? resolve() : fallback(),
-      () => fallback());
+    const localFallback = () => tryLoad('xlsx.full.min.js?v=20260909v250',
+      () => window.XLSX ? resolve() : cdnGeneric(),
+      () => cdnGeneric());
+    tryLoad((window.__CDN_BASE || 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@master/') + 'xlsx.full.min.js?v=20260909v250',
+      () => window.XLSX ? resolve() : localFallback(),
+      () => localFallback());
   });
   return _xlsxPromise;
 }
@@ -8342,7 +8346,10 @@ function _idle(fn) {
   else setTimeout(fn, 2500);
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+let _bootstrapped = false;
+function bootstrap() {
+  if (_bootstrapped) return;
+  _bootstrapped = true;
   // 页面加载时初始化 Sync（若内置/本地有配置则自动连云端），避免重复调用；登录后若本地无数据再后台自动拉取。
   Sync.init();
   // 一次性清理：移除旧的「9月发货明细底表(delivery)」本地缓存，避免清完云端后被本地旧数据重新推回。
@@ -8414,4 +8421,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }, 30000);
   // 刷新后恢复之前的屏幕，不再强制跳回主页
   restoreSession();
-});
+}
+window.bootstrap = bootstrap;
+// v291：app.js 改为 CDN 动态加载，DOMContentLoaded 可能已过；兼容两种时机
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootstrap);
+} else {
+  bootstrap();
+}

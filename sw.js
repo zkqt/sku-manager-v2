@@ -7,7 +7,7 @@
    - Supabase / 外部 API 请求一律不缓存，直接走网络
    ============================================================ */
 
-const CACHE_VERSION = 'skuv2-v290';
+const CACHE_VERSION = 'skuv2-v291';
 // 需要离线缓存的站点静态资源（相对路径）
 const CORE_ASSETS = [
   './',

@@ -7,14 +7,30 @@
        所有 JS/CSS 均带 ?v= 版本戳，发版即换 URL 触发重新下载；因此刷新时静态资源可直接命中本地缓存，显著加快首屏。 -->
   <meta http-equiv="Cache-Control" content="no-cache">
   <title>供应链协同管理系统</title>
-  <link rel="stylesheet" href="style.css?v=20261218v290">
+  <!-- v291 提速：静态资源改从 jsDelivr 国内节点加载（实测比 GitHub Pages 直连快 20 倍），失败自动回退本站。 -->
+  <script>
+    window.__CDN_BASE = 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@master/';
+    // 生成 <script>/<link>：优先 jsDelivr，onerror 回退到本站 GitHub Pages
+    window.__cdnScript = function(file, version){
+      var s = document.createElement('script');
+      s.src = window.__CDN_BASE + file + '?v=' + version;
+      s.onerror = function(){
+        var fb = document.createElement('script');
+        fb.src = file + '?v=' + version;
+        document.head.appendChild(fb);
+      };
+      document.head.appendChild(s);
+    };
+  </script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@master/style.css?v=20261218v291"
+        onerror="this.onerror=null;this.href='style.css?v=20261218v291'">
   <!-- v290 首屏提速：注册 Service Worker，静态资源缓存优先，刷新秒开（GitHub Pages 国内直连太慢）。 -->
   <script>
   (function(){
     if ('serviceWorker' in navigator) {
       // 不依赖 load 事件（GitHub Pages 国内加载慢，load 可能十几秒后才触发），尽早注册开始缓存
       (function registerNow(){
-        navigator.serviceWorker.register('sw.js?v=20261218v290').then(function(reg){
+        navigator.serviceWorker.register('sw.js?v=20261218v291').then(function(reg){
           // 发现后台抓到了新版本：提示用户点一下刷新（不强制打断操作）
           reg.addEventListener('updatefound', function(){
             var nw = reg.installing;
@@ -60,8 +76,7 @@
     };
   })();
   </script>
-  <script defer src="supabase.min.js?v=20261218v290" onerror="window.__loadCDN('supabase','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')"></script>
-  <script defer src="lz-string.min.js?v=20261218v290" onerror="window.__loadCDN('LZString','https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js')"></script>
+  <!-- supabase/lz-string 已改由底部串行 CDN 加载器统一加载，避免重复请求 -->
 </head>
 <body>
   <div id="app">
@@ -594,8 +609,34 @@
     <!-- Toast -->
     <div id="toast" class="toast"></div>
   </div>
-  <script defer src="config.js?v=20261218v290"></script>
-  <script defer src="sync_config.js?v=20261218v290"></script>
-  <script defer src="app.js?v=20261218v290"></script>
+  <!-- v291 串行 CDN 加载器：优先 jsDelivr(快20倍)，失败回退本站；按依赖顺序加载保证 CONFIG/APP_SUPABASE 就绪 -->
+  <script>
+  (function(){
+    var V = '20261218v291';
+    var CDN = window.__CDN_BASE;
+    var queue = ['supabase.min.js','lz-string.min.js','config.js','sync_config.js','app.js'];
+    function loadOne(file, done){
+      var s = document.createElement('script');
+      var doneFlag = false;
+      function finish(){ if(!doneFlag){ doneFlag = true; done(); } }
+      s.src = CDN + file + '?v=' + V;
+      s.onload = finish;
+      s.onerror = function(){
+        // jsDelivr 失败 → 回退本站 GitHub Pages
+        var fb = document.createElement('script');
+        fb.src = file + '?v=' + V;
+        fb.onload = finish;
+        fb.onerror = finish;
+        document.head.appendChild(fb);
+      };
+      document.head.appendChild(s);
+    }
+    function next(i){
+      if (i >= queue.length) return;
+      loadOne(queue[i], function(){ next(i+1); });
+    }
+    next(0);
+  })();
+  </script>
 </body>
 </html>
