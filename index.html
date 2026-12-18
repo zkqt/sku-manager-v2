@@ -9,11 +9,11 @@
   <title>供应链协同管理系统</title>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preload" as="image" href="hero-bg.jpg" type="image/jpeg">
-  <link rel="stylesheet" href="style.css?v=20261216v282">
+  <link rel="stylesheet" href="style.css?v=20261218v283">
   <!-- 依赖本地化 + defer 延迟加载：库脚本不再阻塞首屏渲染，主页(Hero/角色卡)可秒出；Excel 解析/云端同步用到的库在后台下载 -->
-  <script defer src="supabase.min.js?v=20261216v282"></script>
+  <script defer src="supabase.min.js?v=20261218v283"></script>
   <script defer>if(typeof window.supabase==='undefined'){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';document.head.appendChild(s);}</script>
-  <script defer src="lz-string.min.js?v=20261216v282"></script>
+  <script defer src="lz-string.min.js?v=20261218v283"></script>
   <script defer>if(typeof window.LZString==='undefined'){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js';document.head.appendChild(s);}</script>
 </head>
 <body>
@@ -59,6 +59,10 @@
           <div id="role-update-time" style="display:none"></div>
         </div>
         <div class="role-cards">
+          <div class="role-card" data-role="forecast">
+            <span class="role-icon">🔮</span>
+            <span class="role-name">预测</span>
+          </div>
           <div class="role-card" data-role="operation">
             <span class="role-icon">📊</span>
             <span class="role-name">运营</span>
@@ -495,6 +499,33 @@
       <div id="operation-pagination" class="pagination-wrap"></div>
     </div>
 
+    <!-- ===== 预测面板（空白框架，等待具体需求） ===== -->
+    <div id="screen-forecast" class="screen">
+      <div class="topbar">
+        <h1>🔮 预测工作台</h1>
+        <div class="topbar-right">
+          <span id="forecast-username" class="user-badge"></span>
+          <span id="forecast-last-update" class="data-status" style="font-size:11px"></span>
+          <button class="btn-sm" onclick="Sync.pullAndRefresh()" title="从 Supabase 拉取最新数据">🔄 云端刷新</button>
+          <button class="btn-sm" onclick="showUsageGuide()" title="使用说明">📖 使用说明</button>
+          <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
+        </div>
+      </div>
+      <div class="table-toolbar">
+        <div class="search-wrap">
+          <input type="text" id="forecast-search-sku" placeholder="🔍 搜索SKU" oninput="ForecastUI.renderTable()">
+          <button type="button" class="search-clear" onclick="ForecastUI.clearSkuFilter()" title="清除">×</button>
+        </div>
+      </div>
+      <div class="empty-placeholder" style="padding:60px 20px;text-align:center;color:var(--text-muted);">
+        <div style="font-size:48px;margin-bottom:16px">🔮</div>
+        <div style="font-size:18px;font-weight:600;margin-bottom:8px">预测看板内容待配置</div>
+        <div style="font-size:13px">具体展示列与数据源确定后，会在这里呈现预测数据。</div>
+      </div>
+      <div id="forecast-table" class="data-table-wrap"></div>
+      <div id="forecast-pagination" class="pagination-wrap"></div>
+    </div>
+
     <!-- ===== 弹窗：采购负责人详情 ===== -->
     <div id="modal-overlay" class="modal-overlay" style="display:none">
       <div class="modal-box">
@@ -509,8 +540,8 @@
     <!-- Toast -->
     <div id="toast" class="toast"></div>
   </div>
-  <script defer src="config.js?v=20261216v282"></script>
-  <script defer src="sync_config.js?v=20261216v282"></script>
-  <script defer src="app.js?v=20261216v282"></script>
+  <script defer src="config.js?v=20261218v283"></script>
+  <script defer src="sync_config.js?v=20261218v283"></script>
+  <script defer src="app.js?v=20261218v283"></script>
 </body>
 </html>

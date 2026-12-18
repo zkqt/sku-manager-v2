@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261216v282';
+const APP_CODE_VERSION = '20261218v283';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1307,7 +1307,7 @@ const Sync = {
       // 9月交付字段已统一从销量大表(sales)获取，运营/计划不再依赖发货明细(delivery)；
       // 故自动刷新不再拉取体积较大的 delivery（约7.4MB），显著加快页面打开速度。
       // delivery 仍可由管理员手动上传/同步，仅在需要时按需使用。
-      if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock');
+      if (currentRole === 'operation' || currentRole === 'plan' || currentRole === 'forecast') types.push('sales', 'supplier', 'cancel', 'ns_stock');
       if (currentRole === 'purchase') types.push('supplier', 'replenish', 'sales');
     }
     try {
@@ -1343,6 +1343,8 @@ const Sync = {
           PlanUI.refresh();
         } else if (currentRole === 'operation') {
           OperationUI.refresh();
+        } else if (currentRole === 'forecast') {
+          ForecastUI.refresh();
         }
       }
     } catch (e) {
@@ -1364,6 +1366,7 @@ const Sync = {
     if (typeof currentRole !== 'undefined' && currentRole === 'purchase') PurchaseUI.refresh();
     else if (currentRole === 'plan') PlanUI.refresh();
     else if (currentRole === 'operation') OperationUI.refresh();
+    else if (currentRole === 'forecast') ForecastUI.refresh();
     else { renderLeaderboard('all'); AdminUI.updateDataStatus(); AdminUI.renderPersonnel(); AdminUI.renderHistory(); AdminUI.renderUploadSummary(); }
     showToast('✓ 已从云端刷新');
   },
@@ -1401,6 +1404,7 @@ const Sync = {
       if (typeof currentRole !== 'undefined' && currentRole === 'purchase') PurchaseUI.init(currentUserName);
       else if (currentRole === 'plan') PlanUI.init(currentUserName);
       else if (currentRole === 'operation') OperationUI.init(currentUserName);
+      else if (currentRole === 'forecast') ForecastUI.init(currentUserName);
       else { renderLeaderboard('all'); AdminUI.updateDataStatus(); AdminUI.renderPersonnel(); AdminUI.renderHistory(); AdminUI.renderUploadSummary(); }
       showToast('✓ 已从云端加载数据', 'success');
       // 后台补齐其余非关键表，不阻塞首屏；auto-refresh 后续也会持续校准
@@ -7336,15 +7340,63 @@ Object.assign(PurchaseUI, numericFilterMixin('purchase', PURCHASE_NUM_FILTERS, '
 
 // （原表头搜索筛选已合并进多选筛选：每个多选面板顶部自带搜索框，既可列表勾选也可搜索）
 
+// ===== 预测工作台（空白框架，等待具体需求）=====
+// 目前不展示任何数据行，仅保留标准登录/刷新/搜索骨架；
+// 具体列与数据源确定后，在此填充 COLS.forecast 与 renderTable 逻辑即可。
+const ForecastUI = {
+  userName: '', filteredData: [], isAdmin: false,
+
+  init(userName) {
+    this.userName = userName;
+    this.isAdmin = isRoleAdmin('forecast', userName);
+    this.filteredData = [];
+    const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
+    const badgeEl = $('#forecast-username');
+    if (badgeEl) badgeEl.innerHTML = escapeHtml(userName) + badge;
+    this.renderLastUpdate();
+    requestAnimationFrame(() => this.renderTable());
+  },
+
+  // 自动刷新专用：只重渲染，保留状态
+  refresh() {
+    if (!this.userName) return;
+    this.isAdmin = isRoleAdmin('forecast', this.userName);
+    const badgeEl = $('#forecast-username');
+    if (badgeEl) {
+      const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
+      badgeEl.innerHTML = escapeHtml(this.userName) + badge;
+    }
+    this.renderTable();
+    this.renderLastUpdate();
+  },
+
+  renderLastUpdate() {
+    const el = $('#forecast-last-update');
+    if (el) el.textContent = '数据更新: ' + Store.getLastUpdateText();
+  },
+
+  renderTable() {
+    // 待需求确定后填充：此处预留 filteredData 供导出/批量搜索复用
+    const wrap = $('#forecast-table');
+    if (wrap) wrap.innerHTML = '';
+  },
+
+  clearSkuFilter() {
+    const input = $('#forecast-search-sku');
+    if (input) input.value = '';
+    this.renderTable();
+  },
+};
+
 // UI 对象注册表：const 声明的对象不会挂到 window 上，故用注册表让 openHeaderFilter / 内联 onclick 能按名字取到
-const UI_REGISTRY = { PlanUI, OperationUI, PurchaseUI, AdminUI };
+const UI_REGISTRY = { PlanUI, OperationUI, PurchaseUI, AdminUI, ForecastUI };
 // 同时挂到 window，保证内联 onclick="PlanUI.xxx()" 等写法也能解析
-window.PlanUI = PlanUI; window.OperationUI = OperationUI; window.PurchaseUI = PurchaseUI; window.AdminUI = AdminUI;
+window.PlanUI = PlanUI; window.OperationUI = OperationUI; window.PurchaseUI = PurchaseUI; window.AdminUI = AdminUI; window.ForecastUI = ForecastUI;
 
 // ===== 登录与路由 =====
 let currentRole = '';
 let currentUserName = ''; // 当前登录用户名（全局唯一，解决切换角色后催更归属错误）
-const roleLabels = { admin: '管理员', purchase: '采购', plan: '计划', operation: '运营' };
+const roleLabels = { admin: '管理员', purchase: '采购', plan: '计划', operation: '运营', forecast: '预测' };
 
 function handleRoleLogin(role) {
   if (role === 'purchase') {
@@ -7357,7 +7409,7 @@ function handleRoleLogin(role) {
     $('#admin-pwd').focus();
   } else {
     currentRole = role;
-    const roleMap = { purchase: '采购', plan: '计划', operation: '运营' };
+    const roleMap = { purchase: '采购', plan: '计划', operation: '运营', forecast: '预测' };
     $('#name-login-title').textContent = roleMap[role] || role;
     $('#name-login-error').textContent = '';
     $('#user-name-input').value = '';
@@ -7403,6 +7455,13 @@ function checkNameInData(role, name) {
     return supplier.some(r => nameMatches(r.buyer, name)) ||
            sales.some(r => nameMatches(r.priorityBuyer, name)) ||
            whitelist.some(r => nameMatches(r.buyer, name));
+  }
+  if (role === 'forecast') {
+    // 预测看板为空白框架，校验放宽：姓名出现在任一角色名单/管理员名单，或销量表中任一负责人即可进入。
+    const inAnyRoster = ['purchase', 'plan', 'operation'].some(r => (personnel[r] || []).some(n => normalizeText(n) === nameNorm));
+    const inAnyAdmin = Object.values(personnel.admins || {}).some(arr => (arr || []).some(n => normalizeText(n) === nameNorm));
+    return inAnyRoster || inAnyAdmin ||
+           sales.some(r => nameMatches(r.opManager, name) || nameMatches(r.planManager, name) || nameMatches(r.priorityBuyer, name));
   }
   return false;
 }
@@ -7460,6 +7519,9 @@ function enterWorkbench(role, name) {
   } else if (role === 'operation') {
     Screen.show('screen-operation');
     OperationUI.init(name);
+  } else if (role === 'forecast') {
+    Screen.show('screen-forecast');
+    ForecastUI.init(name);
   }
   // 后台自动拉取云端数据（仅当本地无云端数据表时），不阻塞登录
   maybeAutoPull();
@@ -7693,6 +7755,7 @@ function refreshCurrentScreen() {
   if (currentRole === 'purchase' && PurchaseUI.userName) PurchaseUI.refresh();
   else if (currentRole === 'plan' && typeof PlanUI !== 'undefined') PlanUI.refresh();
   else if (currentRole === 'operation' && typeof OperationUI !== 'undefined') OperationUI.refresh();
+  else if (currentRole === 'forecast' && typeof ForecastUI !== 'undefined') ForecastUI.refresh();
 }
 
 // 刷新页面后恢复之前的屏幕与登录状态（不强制跳回主页）
@@ -7729,7 +7792,7 @@ function restoreSession() {
       return;
     }
 
-    if (['screen-purchase', 'screen-plan', 'screen-operation'].includes(lastScreen) && lastRole && lastUser) {
+    if (['screen-purchase', 'screen-plan', 'screen-operation', 'screen-forecast'].includes(lastScreen) && lastRole && lastUser) {
       currentRole = lastRole;
       currentUserName = lastUser;
       enterWorkbench(lastRole, lastUser);
