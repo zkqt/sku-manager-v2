@@ -9,7 +9,7 @@
   <title>供应链协同管理系统</title>
   <!-- v291 提速：静态资源改从 jsDelivr 国内节点加载（实测比 GitHub Pages 直连快 20 倍），失败自动回退本站。 -->
   <script>
-    window.__CDN_BASE = 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@master/';
+    window.__CDN_BASE = 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@063a448/';
     // 生成 <script>/<link>：优先 jsDelivr，onerror 回退到本站 GitHub Pages
     window.__cdnScript = function(file, version){
       var s = document.createElement('script');
@@ -22,7 +22,7 @@
       document.head.appendChild(s);
     };
   </script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@master/style.css?v=20261218v292"
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@063a448/style.css?v=20261218v292"
         onerror="this.onerror=null;this.href='style.css?v=20261218v292'">
   <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
        提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
