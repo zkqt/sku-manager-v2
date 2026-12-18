@@ -22,33 +22,21 @@
       document.head.appendChild(s);
     };
   </script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@master/style.css?v=20261218v291"
-        onerror="this.onerror=null;this.href='style.css?v=20261218v291'">
-  <!-- v290 首屏提速：注册 Service Worker，静态资源缓存优先，刷新秒开（GitHub Pages 国内直连太慢）。 -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@master/style.css?v=20261218v292"
+        onerror="this.onerror=null;this.href='style.css?v=20261218v292'">
+  <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
+       提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
   <script>
   (function(){
     if ('serviceWorker' in navigator) {
-      // 不依赖 load 事件（GitHub Pages 国内加载慢，load 可能十几秒后才触发），尽早注册开始缓存
-      (function registerNow(){
-        navigator.serviceWorker.register('sw.js?v=20261218v291').then(function(reg){
-          // 发现后台抓到了新版本：提示用户点一下刷新（不强制打断操作）
-          reg.addEventListener('updatefound', function(){
-            var nw = reg.installing;
-            if (!nw) return;
-            nw.addEventListener('statechange', function(){
-              if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-                if (typeof showToast === 'function') showToast('已更新到新版本，点此刷新生效', 'info');
-              }
-            });
-          });
-        }).catch(function(){});
-        // SW 主动通知新版本
-        navigator.serviceWorker.addEventListener('message', function(e){
-          if (e.data && e.data.type === 'NEW_VERSION_AVAILABLE') {
-            if (typeof showToast === 'function') showToast('检测到新版本，刷新页面即可更新', 'info');
-          }
-        });
-      });
+      navigator.serviceWorker.getRegistrations().then(function(regs){
+        regs.forEach(function(r){ r.unregister(); });
+      }).catch(function(){});
+    }
+    if (window.caches && caches.keys) {
+      caches.keys().then(function(keys){
+        keys.forEach(function(k){ caches.delete(k); });
+      }).catch(function(){});
     }
   })();
   </script>
@@ -612,7 +600,7 @@
   <!-- v291 串行 CDN 加载器：优先 jsDelivr(快20倍)，失败回退本站；按依赖顺序加载保证 CONFIG/APP_SUPABASE 就绪 -->
   <script>
   (function(){
-    var V = '20261218v291';
+    var V = '20261218v292';
     var CDN = window.__CDN_BASE;
     var queue = ['supabase.min.js','lz-string.min.js','config.js','sync_config.js','app.js'];
     function loadOne(file, done){

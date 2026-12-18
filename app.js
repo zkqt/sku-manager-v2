@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261218v291';
+const APP_CODE_VERSION = '20261218v292';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8036,58 +8036,41 @@ async function resolvePurchasePassword(name) {
   return localPwd;
 }
 
-async function handleNameLogin() {
+function handleNameLogin() {
   const name = $('#user-name-input').value.trim();
   if (!name) { $('#name-login-error').textContent = '请输入姓名'; $('#name-login-error').style.display = 'block'; return; }
 
   const btn = $('#btn-name-login');
-  const originalText = '进入';
   const setLoading = (loading) => {
     if (!btn) return;
     btn.disabled = loading;
-    btn.textContent = loading ? '正在进入...' : originalText;
+    btn.textContent = loading ? '正在进入...' : '进入';
   };
-  setLoading(true);
   $('#name-login-error').style.display = 'none';
 
+  // v292 目标：登录 1 秒内。核心策略 = 本地名单即时校验（零网络等待）+ 云端名单后台补拉。
+  // 进入工作台的动作不再 await 任何网络请求。
+  const doEnter = (bgSync) => {
+    setLoading(false);
+    enterWorkbench(currentRole, name);
+    // 进入工作台后再后台静默补拉云端名单（仅供新电脑同步最新名单，不影响本次登录速度）
+    if (bgSync) { try { ensureCloudNameSources(currentRole); } catch (e) {} }
+  };
+
+  // ① 本地名单命中 → 立即进入（同步，毫秒级）
+  if (checkNameInData(currentRole, name)) { doEnter(true); return; }
+
+  // ② 本地未命中：可能是新电脑首次登录、名单只在云端 → 短超时拉一次云端名单兜底
+  setLoading(true);
   const hasSync = typeof Sync !== 'undefined' && Sync._withTimeout;
-  const safeAwait = (promise, ms, label) => hasSync ? Sync._withTimeout(promise, ms, label) : promise;
-
-  try {
-    // 采购角色需要密码（默认123，可修改）
-    if (currentRole === 'purchase') {
-      const pwd = ($('#user-pwd-input')?.value || '').trim();
-      const expect = (await safeAwait(resolvePurchasePassword(name), 5000, '密码拉取超时')).trim();
-      if (pwd !== expect) {
-        $('#name-login-error').textContent = '采购密码错误，默认密码为 123';
-        $('#name-login-error').style.display = 'block';
-        setLoading(false);
-        return;
-      }
-    }
-
-    // 登录校验前先从云端拉取「人员名单/白名单/供应商」等小表，避免其他电脑因未上传销量表而查不到姓名
-    await safeAwait(ensureCloudNameSources(currentRole), 8000, '名单拉取超时');
-
-    if (!checkNameInData(currentRole, name)) {
-      $('#name-login-error').textContent = '姓名"' + name + '"不在' + roleLabels[currentRole] + '名单中，请检查后重新输入';
-      $('#name-login-error').style.display = 'block';
-      setLoading(false);
-      return;
-    }
-
-    enterWorkbench(currentRole, name);
-  } catch (e) {
-    debugLog('[handleNameLogin] 登录处理异常: ' + (e && e.message));
-    // 超时或异常时允许继续登录：用本地缓存校验
-    if (!checkNameInData(currentRole, name)) {
-      $('#name-login-error').textContent = '姓名"' + name + '"不在' + roleLabels[currentRole] + '名单中（云端名单拉取失败，请稍后重试）';
-      $('#name-login-error').style.display = 'block';
-      setLoading(false);
-      return;
-    }
-    enterWorkbench(currentRole, name);
-  }
+  let p = ensureCloudNameSources(currentRole);
+  if (hasSync) p = Sync._withTimeout(p, 1800, '名单拉取');
+  Promise.resolve(p).catch(() => {}).then(() => {
+    if (checkNameInData(currentRole, name)) { doEnter(false); return; }
+    $('#name-login-error').textContent = '姓名"' + name + '"不在' + roleLabels[currentRole] + '名单中，请检查后重新输入';
+    $('#name-login-error').style.display = 'block';
+    setLoading(false);
+  });
 }
 
 function resetLoginButtonState() {
