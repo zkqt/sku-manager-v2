@@ -521,10 +521,24 @@ th:hover .col-filter-btn, .col-filter-btn:hover, .col-filter-btn.col-filter-acti
 /* 运营/计划/采购等主表格区域强制占满剩余高度，并在内部可滚动 */
 #screen-operation .data-table-wrap,
 #screen-plan .data-table-wrap,
-#screen-purchase .data-table-wrap { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; }
+#screen-purchase .data-table-wrap,
+#screen-forecast .data-table-wrap { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; }
 #screen-operation .table-scroll,
 #screen-plan .table-scroll,
-#screen-purchase .table-scroll { flex: 1 1 0%; min-height: 0; height: 0; overflow: auto; }
+#screen-purchase .table-scroll,
+#screen-forecast .table-scroll { flex: 1 1 0%; min-height: 0; height: 0; overflow: auto; }
+/* 预测工作台：编辑列为浅黄、运营改过的值标蓝、历史列灰底、操作列按钮 */
+.forecast-table .fc-edit { color: #b45309; font-weight: 600; }
+.forecast-table td .editable { display: block; padding: 2px 4px; border-radius: 4px; }
+.forecast-table td .fc-edited { background: #dbeafe; color: #1d4ed8; font-weight: 700; }
+.forecast-table td .fc-edited:hover { background: #bfdbfe; }
+.forecast-table .fc-hist { color: var(--text-muted); }
+.forecast-table td:has(.fc-hist), .forecast-table .fc-hist-cell { background: #f8fafc; }
+.fc-predict-btn { background: #ede9fe; color: #6d28d9; border: 1px solid #ddd6fe; padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+.fc-predict-btn:hover { background: #ddd6fe; }
+.fc-detail-item { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; background: var(--bg-subtle, #f1f5f9); border-radius: 6px; }
+.fc-detail-item label { font-size: 11px; color: var(--text-muted); }
+.fc-detail-item span { font-size: 14px; font-weight: 600; word-break: break-all; }
 /* 计划/运营页表格由内容撑开高度，避免行被拉伸、下方留白 */
 #screen-operation .data-table,
 #screen-plan .data-table { height: fit-content; }

@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261218v285';
+const APP_CODE_VERSION = '20261218v286';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -344,7 +344,7 @@ function applySkuBatch(uiName) {
   const list = parseSkuList(ta.value);
   const ui = window[uiName];
   if (ui) ui.skuBatchSet = new Set(list);
-  const inputIds = { PlanUI: ['plan-search-sku'], OperationUI: ['op-search-sku'], PurchaseUI: ['purchase-search-sku', 'purchase-replenish-search-sku'] }[uiName] || [];
+  const inputIds = { PlanUI: ['plan-search-sku'], OperationUI: ['op-search-sku'], PurchaseUI: ['purchase-search-sku', 'purchase-replenish-search-sku'], ForecastUI: ['forecast-search-sku'] }[uiName] || [];
   inputIds.forEach(id => {
     const el = document.getElementById(id);
     if (el) { el.value = ''; el.placeholder = '已选 ' + list.length + ' 个SKU（批量）'; }
@@ -353,6 +353,7 @@ function applySkuBatch(uiName) {
   if (uiName === 'PlanUI') ui.renderOverview();
   else if (uiName === 'OperationUI') ui.renderTable();
   else if (uiName === 'PurchaseUI') { ui.renderSupplier(); ui.renderReplenish(); }
+  else if (uiName === 'ForecastUI') { ui.skuSearch = ''; ui.currentPage = 0; ui.renderTable(); }
   showToast('已按 ' + list.length + ' 个 SKU 批量筛选', 'success');
 }
 
@@ -368,6 +369,7 @@ function clearSkuBatch(uiName) {
   if (uiName === 'PlanUI') ui.renderOverview();
   else if (uiName === 'OperationUI') ui.renderTable();
   else if (uiName === 'PurchaseUI') { ui.renderSupplier(); ui.renderReplenish(); }
+  else if (uiName === 'ForecastUI') { ui.skuSearch = ''; ui.currentPage = 0; ui.renderTable(); }
   showToast('已清除 SKU 批量筛选', 'success');
 }
 
@@ -662,6 +664,9 @@ const SYNC_TYPES = [
   { key: 'ops_detail', label: '运营看板明细（云端同步·增量更新）' },
   { key: 'est_sales', label: '预估销量（云端同步·增量更新）' },
   { key: 'ns_stock', label: 'NS订单和供应商库存差异（云端同步）' },
+  { key: 'forecast', label: '预测主表（云端同步·运营在线编辑自动保存）' },
+  { key: 'platform6', label: '6平台表（等级30D/公司级别销量，云端同步）' },
+  { key: 'aftersales', label: '售后率表（云端同步）' },
   { key: 'delivery', label: '发货明细（可云端同步）', defaultOff: true },
   { key: 'supplier', label: '供应商追踪' },
   { key: 'cancel', label: '取消/退货' },
@@ -1396,7 +1401,7 @@ const Sync = {
     if (isAdmin) {
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent });
     } else {
-      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish'];
+      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'aftersales', 'supplier', 'cancel', 'replenish'];
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, only: critical });
     }
     hideGlobalLoading();
@@ -1409,7 +1414,7 @@ const Sync = {
       showToast('✓ 已从云端加载数据', 'success');
       // 后台补齐其余非关键表，不阻塞首屏；auto-refresh 后续也会持续校准
       if (!isAdmin) {
-        const rest = SYNC_TYPES.filter(t => !t.localOnly && !t.hidden && !['personnel','nags','sales','ops_detail','est_sales','ns_stock','supplier','cancel','replenish'].includes(t.key)).map(t => t.key);
+        const rest = SYNC_TYPES.filter(t => !t.localOnly && !t.hidden && !['personnel','nags','sales','ops_detail','est_sales','ns_stock','forecast','platform6','aftersales','supplier','cancel','replenish'].includes(t.key)).map(t => t.key);
         if (rest.length) this.pull({ silent: true, only: rest }).catch(e => debugLog('[Sync] 后台补齐其余表失败(忽略): ' + (e && e.message)));
       }
     }
@@ -1870,6 +1875,7 @@ const Store = {
       ops_detail: this.getData('ops_detail'),
       est_sales: this.getData('est_sales'),
       ns_stock: this.getData('ns_stock'),
+      forecast: this.getData('forecast'), platform6: this.getData('platform6'), aftersales: this.getData('aftersales'),
       whitelist: this.getData('whitelist'), deliveryFirst: this.getDeliveryFirst(),
       deliveryDiff: this.getData('delivery_diff'),
       personnel: this.getPersonnel(), history: this.getHistory(),
@@ -1888,6 +1894,9 @@ const Store = {
     if (data.ops_detail) this.setData('ops_detail', data.ops_detail);
     if (data.est_sales) this.setData('est_sales', data.est_sales);
     if (data.ns_stock) this.setData('ns_stock', data.ns_stock);
+    if (data.forecast) this.setData('forecast', data.forecast);
+    if (data.platform6) this.setData('platform6', data.platform6);
+    if (data.aftersales) this.setData('aftersales', data.aftersales);
     if (data.whitelist) this.setData('whitelist', data.whitelist);
     if (data.deliveryFirst) this.setDeliveryFirst(data.deliveryFirst);
     if (data.deliveryDiff) this.setData('delivery_diff', data.deliveryDiff);
@@ -2279,6 +2288,9 @@ const ExcelParser = {
       case 'sales': mapped = this.mapSales(bestResult.data); break;
       case 'ops_detail': mapped = this.mapOpsDetail(bestResult.data); break;
       case 'est_sales': mapped = this.mapEstSales(bestResult.data); break;
+      case 'forecast': mapped = this.mapForecast(bestResult.data); break;
+      case 'platform6': mapped = this.mapPlatform6(bestResult.data); break;
+      case 'aftersales': mapped = this.mapAfterSales(bestResult.data); break;
       case 'delivery': mapped = this.mapDelivery(bestResult.data); break;
       case 'goods': mapped = this.mapGoods(bestResult.data); break;
       default: mapped = bestResult.data; break;
@@ -2504,6 +2516,94 @@ const ExcelParser = {
         country: get(['国家']),
         // 预估销量取周度监控明细表「YYYY-M预估销量」列（主表「M月预估销量」），随系统月自动切换。
         sepEstSales: get([YM_NOW + '预估销量', YM_NOW + ' 预估销量', MONTH_NOW + '预估销量']),
+      };
+    });
+  },
+
+  // --- 预测主表（销售预估表）---
+  // 五键匹配；2701-2712 为预估（运营可在线改），2601-2612 为历史（只读），
+  // 2501-2512 也读进来但不占列宽、放 SKU 弹窗展示。
+  // 运营在线改过的字段保存在 _edited 子对象里，覆盖上传时整表替换（用户确认：重新上传=覆盖运营修改）。
+  mapForecast(data) {
+    if (data.length > 0) debugLog('[mapForecast] sample keys: ' + Object.keys(data[0]).filter(k => !k.startsWith('_')).slice(0, 40).join(', '));
+    return data.map(obj => {
+      const get = (kws) => this.getField(obj, kws);
+      const g = (label) => this.getField(obj, [label]);
+      const row = {
+        platform: get(['平台', '平台名称']),
+        channel: get(['渠道']),
+        channelSku: get(['渠道sku', 'sku', '渠道SKU']),
+        isFba: get(['是否fba', 'fba']),
+        isCombo: get(['是否组合', '组合']),
+        isPo: get(['是否po', 'po']),
+        country: get(['国家', '目的国家']),
+        opManager: get(['运营负责人', '运营']),
+        salesStatus: get(['销售状态', '状态']),
+        bigCategory: get(['大类']),
+        category: rowCategoryOf(obj) || get(['品类', '类目']),
+        approvalNote: get(['陈总审批年底备货备注', '陈总审批', '年底备货备注']),
+        realProfit: get(['实时利润']),
+        forecastProfit: get(['预测利润']),
+        afterSalesRate: get(['售后率']),
+        estSales: get(['推测销量', '预估销量']),
+        overseasTotal: get(['海外总库存', '海外总库存(在库+在途)']),
+        overseasStock: get(['海外在仓', '海外仓']),
+        inTransit: get(['海外在途', '在途']),
+        domesticTotal: get(['国内总', '国内总(国内库存+订单)']),
+        stockoutDate: get(['预估断货日期', '断货日期']),
+        decPending: get(['12月待排', '待排']),
+        decShipped: get(['12月已发', '已发']),
+        janTarget: get(['1月目标']),
+        yearEndShip: get(['年底剩余发货量']),
+        sharedStock: get(['可共享库存汇总', '共享库存']),
+        grade30D: get(['等级30d', '等级30D', '30d等级']),
+        companySales: get(['公司级别销量', '公司销量']),
+        _edited: {},
+      };
+      Object.assign(row, {
+        ...Object.fromEntries(FUTURE_MONTHS.map(m => ['p' + m, g(m)])),
+        ...Object.fromEntries(HIST_MONTHS.map(m => ['h' + m, g(m)])),
+        ...Object.fromEntries(HIST2_MONTHS.map(m => ['h' + m, g(m)])),
+        forecastNote: g('预测备注') || g('销售预估备注'),
+        coverNode: g('覆盖时间节点'),
+        shipNote: g('发货备注'),
+      });
+      return row;
+    });
+  },
+
+  // --- 6平台表：等级30D / 公司级别销量（五键匹配，回灌到预测主表）---
+  mapPlatform6(data) {
+    if (data.length > 0) debugLog('[mapPlatform6] sample keys: ' + Object.keys(data[0]).filter(k => !k.startsWith('_')).slice(0, 40).join(', '));
+    return data.map(obj => {
+      const get = (kws) => this.getField(obj, kws);
+      const g = (label) => this.getField(obj, [label]);
+      const row = {
+        channel: get(['渠道']), channelSku: get(['渠道sku', 'sku', '渠道SKU']),
+        isFba: get(['是否fba', 'fba']), isCombo: get(['是否组合', '组合']),
+        isPo: get(['是否po', 'po']), country: get(['国家', '目的国家']),
+        grade30D: get(['等级30d', '等级30D', '30d等级']),
+        companySales: get(['公司级别销量', '公司销量']),
+      };
+      // 6平台表若也带历史/预估列，一并读进来供回灌（不覆盖预测主表的运营编辑值）
+      Object.assign(row, {
+        ...Object.fromEntries(FUTURE_MONTHS.map(m => ['p' + m, g(m)])),
+        ...Object.fromEntries(HIST_MONTHS.map(m => ['h' + m, g(m)])),
+        ...Object.fromEntries(HIST2_MONTHS.map(m => ['h' + m, g(m)])),
+      });
+      return row;
+    });
+  },
+
+  // --- 售后率表（五键匹配）---
+  mapAfterSales(data) {
+    return data.map(obj => {
+      const get = (kws) => this.getField(obj, kws);
+      return {
+        channel: get(['渠道']), channelSku: get(['渠道sku', 'sku', '渠道SKU']),
+        isFba: get(['是否fba']), isCombo: get(['是否组合']),
+        isPo: get(['是否po']), country: get(['国家', '目的国家']),
+        afterSalesRate: get(['售后率']),
       };
     });
   },
@@ -2821,7 +2921,78 @@ const OVERWRITE_KEYFN = {
   // 合并主键必须含「采购员(buyer)」与「供应商(supplier)」：
   // 否则同 SKU 不同采购员、或同 SKU+同采购员但不同供应商的行会被塌缩成一行而丢数据。
   supplier: (r) => [r.channel, r.channelSku, r.isFba, r.isCombo, r.country, r.buyer, r.supplier].map(v => normalizeText(String(v || ''))).join('|'),
+  // 预测工作台三表：统一用「渠道+SKU+FBA+组合+PO+国家」五键匹配（与 salesKey 同口径）
+  forecast: (r) => forecastKey(r),
+  platform6: (r) => forecastKey(r),
+  aftersales: (r) => forecastKey(r),
 };
+
+// 预测工作台统一主键：渠道 + 渠道SKU + 是否FBA + 是否组合 + 是否PO + 国家
+function forecastKey(r) {
+  return [r.channel, r.channelSku, r.isFba, r.isCombo, r.isPo, r.country]
+    .map(v => normalizeText(String(v || ''))).join('|');
+}
+
+// 预测主表同键多行聚合：预测/历史等数值列求和，文本列取首个非空值。
+// 注意：_edited（运营在线编辑值）不从文件读取，保留为空对象，由 ForecastUI 编辑时填入。
+function aggregateForecastRows(rows) {
+  const numFields = [...FUTURE_MONTHS.map(m => 'p' + m), ...HIST_MONTHS.map(m => 'h' + m),
+    ...HIST2_MONTHS.map(m => 'h' + m), 'realProfit', 'forecastProfit', 'afterSalesRate', 'estSales',
+    'overseasTotal', 'overseasStock', 'inTransit', 'domesticTotal', 'decPending', 'decShipped',
+    'janTarget', 'yearEndShip', 'sharedStock', 'grade30D', 'companySales'];
+  const map = new Map();
+  rows.forEach(r => {
+    const k = forecastKey(r);
+    if (!k || k === '|||||') return;
+    if (!map.has(k)) {
+      // 初始化：数值字段清零，文本字段取首行；这样首行也走统一累加逻辑，不会重复计数
+      const init = { ...r, _edited: {} };
+      numFields.forEach(f => { init[f] = ''; });
+      map.set(k, init);
+    }
+    const out = map.get(k);
+    numFields.forEach(f => {
+      const a = parseFloat(String(out[f] ?? '').replace(/,/g, ''));
+      const b = parseFloat(String(r[f] ?? '').replace(/,/g, ''));
+      if (!isNaN(b)) out[f] = (isNaN(a) ? 0 : a) + b;
+      else if (out[f] === '' || out[f] == null) out[f] = r[f];
+    });
+    Object.keys(r).forEach(f => {
+      if (f.startsWith('_') || numFields.includes(f)) return;
+      if ((out[f] === '' || out[f] == null) && r[f] !== '' && r[f] != null) out[f] = r[f];
+    });
+  });
+  return [...map.values()];
+}
+
+// 预测主表投影：与 6平台表/售后率表合并成最终展示行（主表为底，补表只填空缺，不覆盖运营编辑）
+function buildForecastRows() {
+  const main = Store.getData('forecast') || [];
+  const p6 = Store.getData('platform6') || [];
+  const as = Store.getData('aftersales') || [];
+  const p6Map = new Map(p6.map(r => [forecastKey(r), r]));
+  const asMap = new Map(as.map(r => [forecastKey(r), r]));
+  const out = [];
+  main.forEach(r => {
+    const k = forecastKey(r);
+    const p = p6Map.get(k) || {};
+    const a = asMap.get(k) || {};
+    const merged = { ...r };
+    // 补表字段只在主表为空时回填；运营编辑值优先
+    ['grade30D', 'companySales', 'afterSalesRate', ...FUTURE_MONTHS.map(m => 'p' + m),
+      ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m)].forEach(f => {
+      if ((merged[f] === '' || merged[f] == null) && p[f] !== '' && p[f] != null) merged[f] = p[f];
+      if ((merged[f] === '' || merged[f] == null) && a[f] !== '' && a[f] != null) merged[f] = a[f];
+    });
+    // 运营在线编辑值投影到展示字段（最高优先级）
+    if (r._edited && typeof r._edited === 'object') {
+      Object.keys(r._edited).forEach(f => { merged[f] = r._edited[f]; });
+    }
+    merged._key = k;
+    out.push(merged);
+  });
+  return out;
+}
 
 // ===== 销量大表 增量合并 =====
 // 销量大表体积大且需跨电脑同步，故：①云端只存 mapSales 产出的“指定字段”（不展开原始列）；
@@ -3364,6 +3535,42 @@ const Merger = {
 };
 
 // ===== 列配置 =====
+// ===== 预测工作台字段定义（解析 / 展示 / 导出 共用的唯一口径）=====
+// 预估列 2701-2712：运营可在线编辑；历史列 2601-2612 / 2501-2512：只读，2501-2512 不占列宽、放 SKU 弹窗
+const FUTURE_MONTHS = ['2701','2702','2703','2704','2705','2706','2707','2708','2709','2710','2711','2712'];
+const HIST_MONTHS = ['2601','2602','2603','2604','2605','2606','2607','2608','2609','2610','2611','2612'];
+const HIST2_MONTHS = ['2501','2502','2503','2504','2505','2506','2507','2508','2509','2510','2511','2512'];
+// 运营可在线编辑的字段（自动保存云端）
+const FORECAST_EDITABLE = [
+  ...FUTURE_MONTHS.map(m => 'p' + m), 'forecastNote', 'coverNode', 'shipNote',
+];
+// 预测主表：字段 key -> 中文列名（用于 Excel 解析与导出）
+const FORECAST_FIELD_LABELS = {
+  platform: '平台', channel: '渠道', channelSku: '渠道SKU', isFba: '是否FBA', isCombo: '是否组合',
+  isPo: '是否PO', country: '国家', opManager: '运营负责人',
+  ...Object.fromEntries(FUTURE_MONTHS.map(m => ['p' + m, m])),
+  forecastNote: '预测备注', coverNode: '覆盖时间节点', shipNote: '发货备注',
+  salesStatus: '销售状态', bigCategory: '大类', category: '品类',
+  approvalNote: '陈总审批年底备货备注', realProfit: '实时利润', forecastProfit: '预测利润',
+  afterSalesRate: '售后率',
+  ...Object.fromEntries(HIST_MONTHS.map(m => ['h' + m, m])),
+  estSales: '推测销量', overseasTotal: '海外总库存', overseasStock: '海外在仓', inTransit: '海外在途',
+  domesticTotal: '国内总', stockoutDate: '预估断货日期', decPending: '12月待排', decShipped: '12月已发',
+  janTarget: '1月目标', yearEndShip: '年底剩余发货量', sharedStock: '可共享库存汇总',
+  grade30D: '等级30D', companySales: '公司级别销量',
+  ...Object.fromEntries(HIST2_MONTHS.map(m => ['h' + m, m])),
+};
+// 预测导出模板（销量预测 sheet A-Z）——严格对齐「销售预估-表头已改-1201.xlsm」
+const FORECAST_EXPORT_COLS = [
+  { f: 'platform', l: '平台' }, { f: 'channel', l: '渠道' }, { f: 'channelSku', l: '渠道SKU' },
+  { f: 'isFba', l: '是否FBA' }, { f: 'isCombo', l: '是否组合' }, { f: 'isPo', l: '是否PO' },
+  { f: 'country', l: '国家' }, { f: 'opManager', l: '运营负责人' },
+  ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m })),
+  { f: 'forecastNote', l: '销售预估备注' }, { f: 'coverNode', l: '覆盖时间节点' },
+  { f: 'shipTotal', l: '发货总量' }, { f: 'p2701', l: '2701' }, { f: 'p2702', l: '2702' },
+  { f: 'shipNote', l: '发货备注' },
+];
+
 const COLS = {
   // 运营视图列（v281：移除原供应商库存/现货箱单/可交/交期/采购备注，改为 NS 差异表现货库存）
   operation: [
@@ -3979,6 +4186,22 @@ const AdminUI = {
           debugLog('[handleUpload] est_sales 增量合并：旧 ' + old.length + ' + 新 ' + result.data.length + ' => ' + merged.length);
           syncPromises.push(Store.setData('est_sales', merged));
         }
+      } else if (fileType === 'forecast' || fileType === 'platform6' || fileType === 'aftersales') {
+        // 预测工作台三表：管理员上传即整表覆盖（用户确认：重新上传初始值 = 覆盖运营在线修改的旧值）。
+        // 预测主表按五键聚合 —— 同键多行时数值累加、文本取非空，避免重复 SKU 显示多行。
+        const label = { forecast: '预测主表', platform6: '6平台表', aftersales: '售后率表' }[fileType];
+        const ok = confirm('⚠️ 你正在上传「' + label + '」。\n\n本次上传将整表覆盖云端已有数据。' +
+          (fileType === 'forecast' ? '\n运营此前在线修改的预测值也会被本次文件覆盖。' : '') +
+          '\n\n确定继续吗？');
+        if (!ok) {
+          statusEl.className = 'upload-status';
+          statusEl.textContent = '已取消：未覆盖云端' + label;
+          showToast('已取消，未做任何修改', 'warn');
+          return;
+        }
+        const agg = fileType === 'forecast' ? aggregateForecastRows(result.data) : result.data;
+        debugLog('[handleUpload] ' + fileType + ' 整表覆盖：' + result.data.length + ' 行 → 聚合后 ' + agg.length + ' 行');
+        syncPromises.push(Store.setData(fileType, agg));
       } else if (overwrite && fileType !== 'supplier') {
         syncPromises.push(Store.setData(fileType, result.data));
       } else {
@@ -7345,16 +7568,48 @@ Object.assign(PurchaseUI, numericFilterMixin('purchase', PURCHASE_NUM_FILTERS, '
 
 // （原表头搜索筛选已合并进多选筛选：每个多选面板顶部自带搜索框，既可列表勾选也可搜索）
 
-// ===== 预测工作台（空白框架，等待具体需求）=====
-// 目前不展示任何数据行，仅保留标准登录/刷新/搜索骨架；
-// 具体列与数据源确定后，在此填充 COLS.forecast 与 renderTable 逻辑即可。
+// ===== 预测工作台 =====
+// 数据：预测主表(forecast) 为底，6平台表(platform6)/售后率表(aftersales) 按五键补空，运营编辑值 _edited 优先。
+// 列：默认精简视图（冻结基础列 + 2701-2712 可编辑 + 决策列），可切「全部列」看历史/财务/属性。
+const FORECAST_COLS_CORE = [
+  { f: 'platform', l: '平台', freeze: true },
+  { f: 'channel', l: '渠道', freeze: true },
+  { f: 'channelSku', l: '渠道SKU', freeze: true, click: 'sku' },
+  { f: 'opManager', l: '运营负责人', freeze: true },
+  ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true })),
+  { f: 'forecastNote', l: '预测备注', edit: true },
+  { f: 'coverNode', l: '覆盖时间节点', edit: true },
+  { f: 'shipNote', l: '发货备注', edit: true },
+  { f: 'salesStatus', l: '销售状态' },
+  { f: 'afterSalesRate', l: '售后率' },
+  { f: 'estSales', l: '推测销量' },
+  { f: 'overseasTotal', l: '海外总库存(在库+在途)' },
+  { f: 'stockoutDate', l: '预估断货日期' },
+  { f: 'decPending', l: '12月待排' },
+  { f: 'decShipped', l: '12月已发' },
+  { f: 'janTarget', l: '1月目标' },
+  { f: 'yearEndShip', l: '年底剩余发货量' },
+  { f: 'sharedStock', l: '可共享库存汇总' },
+];
+const FORECAST_COLS_ALL = [
+  ...FORECAST_COLS_CORE,
+  ...HIST_MONTHS.map(m => ({ f: 'h' + m, l: m, hist: true })),
+  { f: 'grade30D', l: '等级30D' }, { f: 'companySales', l: '公司级别销量' },
+  { f: 'bigCategory', l: '大类' }, { f: 'category', l: '品类' },
+  { f: 'approvalNote', l: '陈总审批年底备货备注' },
+  { f: 'realProfit', l: '实时利润' }, { f: 'forecastProfit', l: '预测利润' },
+  { f: 'overseasStock', l: '海外在仓' }, { f: 'inTransit', l: '海外在途' },
+  { f: 'domesticTotal', l: '国内总' },
+];
+
 const ForecastUI = {
   userName: '', filteredData: [], isAdmin: false,
+  currentPage: 0, viewMode: 'core', skuSearch: '', editing: null, skuBatchSet: null,
 
   init(userName) {
     this.userName = userName;
     this.isAdmin = isRoleAdmin('forecast', userName);
-    this.filteredData = [];
+    this.currentPage = 0; this.editing = null;
     const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
     const badgeEl = $('#forecast-username');
     if (badgeEl) badgeEl.innerHTML = escapeHtml(userName) + badge;
@@ -7362,7 +7617,6 @@ const ForecastUI = {
     requestAnimationFrame(() => this.renderTable());
   },
 
-  // 自动刷新专用：只重渲染，保留状态
   refresh() {
     if (!this.userName) return;
     this.isAdmin = isRoleAdmin('forecast', this.userName);
@@ -7380,16 +7634,230 @@ const ForecastUI = {
     if (el) el.textContent = '数据更新: ' + Store.getLastUpdateText();
   },
 
-  renderTable() {
-    // 待需求确定后填充：此处预留 filteredData 供导出/批量搜索复用
-    const wrap = $('#forecast-table');
-    if (wrap) wrap.innerHTML = '';
+  getData() {
+    let data = buildForecastRows();
+    // 非管理员只看自己名下的行
+    if (!this.isAdmin && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
+    const q = this.skuSearch.trim();
+    if (q) data = data.filter(r => normalizeText(r.channelSku).includes(normalizeText(q)));
+    if (this.skuBatchSet && this.skuBatchSet.size) data = data.filter(r => this.skuBatchSet.has(normalizeText(r.channelSku)));
+    return data;
   },
+
+  setViewMode(mode) {
+    this.viewMode = mode;
+    this.renderTable();
+  },
+
+  renderTable() {
+    const wrap = $('#forecast-table');
+    if (!wrap) return;
+    const data = this.getData();
+    this.filteredData = data;
+    this.currentPage = Math.min(this.currentPage, Math.max(0, Math.ceil(data.length / PAGE_SIZE) - 1));
+    const pageData = getPageData(data, this.currentPage);
+    const cols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
+
+    // 模式按钮状态
+    const coreBtn = $('#forecast-mode-core'), allBtn = $('#forecast-mode-all');
+    if (coreBtn) coreBtn.className = 'btn-sm' + (this.viewMode === 'core' ? ' btn-primary' : '');
+    if (allBtn) allBtn.className = 'btn-sm' + (this.viewMode === 'all' ? ' btn-primary' : '');
+
+    if (!data.length) {
+      wrap.innerHTML = `<div class="empty-placeholder" style="padding:50px 20px;text-align:center;color:var(--text-muted)">
+        <div style="font-size:40px;margin-bottom:12px">🔮</div>
+        <div style="font-size:16px;font-weight:600;margin-bottom:6px">暂无预测数据</div>
+        <div style="font-size:13px">请在管理后台上传「预测主表」，或调整搜索/筛选条件。</div></div>`;
+      const pg = $('#forecast-pagination'); if (pg) pg.innerHTML = '';
+      return;
+    }
+
+    // 冻结列偏移
+    const freezeOffsets = {}; let cum = 0;
+    cols.forEach((c, i) => { if (c.freeze) { const w = c.f === 'channelSku' ? 130 : 90; freezeOffsets[i] = cum; cum += w; } });
+
+    let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
+    html += '<th style="min-width:80px">操作</th>';
+    cols.forEach((c, i) => {
+      const fs = c.freeze ? `class="frozen${i === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[i] || 0}px;z-index:${i === 0 ? 12 : 11};min-width:${c.edit ? 74 : 90}px"` : '';
+      const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
+      html += `<th ${fs} title="${escapeHtml(c.l)}"><span class="${cls}">${escapeHtml(c.l)}</span></th>`;
+    });
+    html += '</tr></thead><tbody>';
+
+    pageData.forEach((row, ri) => {
+      const key = row._key != null ? row._key : forecastKey(row);
+      const keyJs = escapeJsString(key);
+      const skuJs = escapeJsString(row.channelSku || '');
+      html += '<tr>';
+      html += `<td style="white-space:nowrap"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
+      cols.forEach((c, ci) => {
+        const val = row[c.f] ?? '';
+        const fs = c.freeze ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8}"` : '';
+        if (c.click === 'sku') {
+          html += `<td ${fs}><span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看 FBA/组合/PO/国家/等级30D/公司级别销量 + 2501-2512 历史">${escapeHtml(val) || '-'}</span></td>`;
+        } else if (c.edit) {
+          const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
+          const cellCls = edited ? 'editable fc-edited' : 'editable';
+          html += `<td ${fs}><span class="${cellCls}" onclick="ForecastUI.startEdit(${ri}, '${c.f}', this)" title="点击编辑（自动保存云端）">${escapeHtml(val) || '<span style="color:#bbb">—</span>'}</span></td>`;
+        } else {
+          html += `<td ${fs} title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
+        }
+      });
+      html += '</tr>';
+    });
+    html += '</tbody></table></div>';
+    wrap.innerHTML = html;
+    const pg = $('#forecast-pagination');
+    if (pg) renderPagination('forecast-pagination', data.length, this.currentPage, 'ForecastUI.goToPage');
+  },
+
+  goToPage(p) { this.currentPage = p; this.renderTable(); },
 
   clearSkuFilter() {
     const input = $('#forecast-search-sku');
     if (input) input.value = '';
+    this.skuSearch = ''; this.skuBatchSet = null; this.currentPage = 0;
     this.renderTable();
+  },
+
+  onSkuSearch() {
+    const input = $('#forecast-search-sku');
+    this.skuSearch = input ? input.value : '';
+    this.currentPage = 0;
+    this.renderTable();
+  },
+
+  // ---- 在线编辑：点击单元格改值，失焦即保存并推云端 ----
+  startEdit(rowIdx, field, cell) {
+    if (this.editing) return;
+    const pageData = getPageData(this.filteredData, this.currentPage);
+    const row = pageData[rowIdx];
+    if (!row) return;
+    this.editing = true;
+    const oldVal = row[field] ?? '';
+    const isNum = FUTURE_MONTHS.includes(field.replace(/^p/, '')) || ['afterSalesRate','estSales'].includes(field);
+    cell.innerHTML = `<input class="edit-input" type="${isNum ? 'number' : 'text'}" value="${escapeHtml(oldVal)}" style="width:100%;min-width:70px">`;
+    const input = cell.querySelector('input');
+    input.focus(); input.select();
+    const done = (save) => {
+      if (!this.editing) return;
+      this.editing = null;
+      const nv = save ? input.value : oldVal;
+      if (save) this.saveEdit(row, field, oldVal, nv);
+      else this.renderTable();
+    };
+    input.addEventListener('blur', () => done(true));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+      if (e.key === 'Escape') { done(false); }
+    });
+  },
+
+  saveEdit(row, field, oldVal, newVal) {
+    const all = Store.getData('forecast') || [];
+    const k = row._key != null ? row._key : forecastKey(row);
+    const idx = all.findIndex(r => forecastKey(r) === k);
+    if (idx === -1) { showToast('未找到原始行，保存失败', 'error'); this.renderTable(); return; }
+    if (!all[idx]._edited || typeof all[idx]._edited !== 'object') all[idx]._edited = {};
+    all[idx]._edited[field] = newVal;
+    Store.setData('forecast', all); // 自动推云端
+    if (String(oldVal) !== String(newVal)) {
+      Store.addHistory({ user: this.userName, role: 'forecast', action: '编辑预测', detail: `${row.channelSku}/${field}: "${oldVal}"→"${newVal}"` });
+    }
+    showToast('✓ 已保存并同步云端', 'success');
+    this.refresh();
+  },
+
+  // ---- SKU 点击弹窗：6 字段 + 2501-2512 历史（不占列宽）----
+  showSkuDetails(key) {
+    const row = buildForecastRows().find(r => forecastKey(r) === key) || (this.filteredData || []).find(r => r._key === key);
+    if (!row) return;
+    const six = [
+      ['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country],
+      ['等级30D', row.grade30D], ['公司级别销量', row.companySales],
+    ];
+    const hist = HIST2_MONTHS.map(m => [m, row['h' + m]]);
+    const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
+    const sixHtml = six.map(([l, v]) => `<div class="fc-detail-item"><label>${l}</label><span>${fieldVal(v)}</span></div>`).join('');
+    const histHtml = `<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;font-size:13px">` +
+      hist.map(([m, v]) => `<div class="fc-detail-item"><label>${m}</label><span>${fieldVal(v)}</span></div>`).join('') + '</div>';
+    const body = `
+      <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
+        <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
+        <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} · ${escapeHtml(row.opManager || '')}</span>
+      </div>
+      <h4 style="margin:0 0 10px;font-size:14px">关键属性</h4>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px">${sixHtml}</div>
+      <h4 style="margin:0 0 10px;font-size:14px">历史数据 2501–2512</h4>
+      ${histHtml}
+      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">等级30D / 公司级别销量来自「6平台表」；是否FBA/组合/PO/国家来自预测主表。2501–2512 历史不占主表列宽，在此查看。</p>`;
+    Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
+  },
+
+  // ---- 行内预测工具：弹窗带入当前行上下文，算法待外部表到位后填 ----
+  openPredictTool(key) {
+    const row = buildForecastRows().find(r => forecastKey(r) === key) || (this.filteredData || []).find(r => r._key === key);
+    if (!row) return;
+    const hist = HIST_MONTHS.map(m => `${m}: ${row['h' + m] ?? '-'}`).join('　');
+    const body = `
+      <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
+        <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
+        <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} · ${escapeHtml(row.opManager || '')} · ${escapeHtml(row.category || row.bigCategory || '')}</span>
+      </div>
+      <h4 style="margin:0 0 8px;font-size:14px">带入的上下文</h4>
+      <div style="font-size:13px;line-height:1.9;margin-bottom:14px">
+        <div><strong>渠道：</strong>${escapeHtml(row.channel || '-')}</div>
+        <div><strong>类别：</strong>${escapeHtml(row.category || row.bigCategory || '-')}</div>
+        <div><strong>历史消耗 2601–2612：</strong></div>
+        <div style="color:var(--text-muted);font-size:12px;margin-top:4px">${escapeHtml(hist)}</div>
+      </div>
+      <div class="empty-placeholder" style="padding:24px;text-align:center;color:var(--text-muted);border:1px dashed var(--border);border-radius:8px">
+        <div style="font-size:28px;margin-bottom:8px">🧮</div>
+        <div style="font-size:13px">预测算法待配置：把「预测工具另一张表」发来后，将在此接入计算逻辑，并把结果回填到本行 2701–2712。</div>
+      </div>
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:10px">
+        <button class="btn-sm" onclick="Modal.close()">关闭</button>
+      </div>`;
+    Modal.show('🔮 预测工具 · ' + (row.channelSku || ''), body);
+  },
+
+  // ---- 导出全表：严格按 xlsm 模板（销量预测 A-Z + 结果 sheet）----
+  async exportAll() {
+    await ensureXLSX();
+    const all = this.isAdmin ? buildForecastRows() : this.getData();
+    if (!all.length) { showToast('暂无预测数据可导出', 'error'); return; }
+    const wsCols = FORECAST_EXPORT_COLS;
+    const aoa = [wsCols.map(c => c.l)];
+    all.forEach(r => {
+      aoa.push(wsCols.map(c => {
+        const v = (r._edited && Object.prototype.hasOwnProperty.call(r._edited, c.f)) ? r._edited[c.f] : r[c.f];
+        return (v === undefined || v === null) ? '' : v;
+      }));
+    });
+    // 结果 sheet：任务ID / 平台 / 渠道 / 渠道SKU / FBA / 组合 / PO / 国家 / 运营负责人 / 月份 / 销量预估 / 发货建议 / 销售预估备注 / 覆盖时间节点 / 发货总量 / 发货备注
+    const resultAoa = [['任务ID','平台','渠道','渠道SKU','是否FBA','是否组合','是否PO','国家','运营负责人','月份','销量预估','发货建议','销售预估备注','覆盖时间节点','发货总量','发货备注']];
+    let taskId = 0;
+    all.forEach(r => {
+      const getv = (f) => (r._edited && Object.prototype.hasOwnProperty.call(r._edited, f)) ? r._edited[f] : (r[f] ?? '');
+      FUTURE_MONTHS.forEach(m => {
+        const qty = getv('p' + m);
+        if (qty === '' || qty == null) return;
+        taskId++;
+        resultAoa.push([taskId, r.platform, r.channel, r.channelSku, r.isFba, r.isCombo, r.isPo, r.country, r.opManager,
+          m, qty, '', getv('forecastNote'), getv('coverNode'), '', getv('shipNote')]);
+      });
+    });
+    const wb = XLSX.utils.book_new();
+    const ws1 = XLSX.utils.aoa_to_sheet(aoa);
+    ws1['!cols'] = wsCols.map(c => ({ wch: c.l.length >= 8 ? 18 : 10 }));
+    XLSX.utils.book_append_sheet(wb, ws1, '销量预测');
+    const ws2 = XLSX.utils.aoa_to_sheet(resultAoa);
+    ws2['!cols'] = resultAoa[0].map(() => ({ wch: 14 }));
+    XLSX.utils.book_append_sheet(wb, ws2, '结果');
+    xlsxWriteFile(wb, '销售预估_运营在线_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    Store.addHistory({ user: this.userName, role: 'forecast', action: '导出预测全表', detail: all.length + ' 条' });
+    showToast('已导出 ' + all.length + ' 条', 'success');
   },
 };
 

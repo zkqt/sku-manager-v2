@@ -7,11 +7,11 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>供应链协同管理系统</title>
-  <link rel="stylesheet" href="style.css?v=20261218v285">
+  <link rel="stylesheet" href="style.css?v=20261218v286">
   <!-- 依赖本地化 + defer 延迟加载：仅当本地文件真正加载失败(onerror)时才回退境外 CDN，避免每次首屏都白等一个慢请求 -->
   <script>window.__loadCDN=function(k,u){if(window[k])return;var s=document.createElement('script');s.src=u;document.head.appendChild(s);};</script>
-  <script defer src="supabase.min.js?v=20261218v285" onerror="window.__loadCDN('supabase','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')"></script>
-  <script defer src="lz-string.min.js?v=20261218v285" onerror="window.__loadCDN('LZString','https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js')"></script>
+  <script defer src="supabase.min.js?v=20261218v286" onerror="window.__loadCDN('supabase','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')"></script>
+  <script defer src="lz-string.min.js?v=20261218v286" onerror="window.__loadCDN('LZString','https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js')"></script>
 </head>
 <body>
   <div id="app">
@@ -147,6 +147,33 @@
               <span class="btn-primary btn-sm">选择文件</span>
             </label>
             <span class="upload-status" id="status-est_sales"></span>
+          </div>
+          <div class="upload-zone" data-filetype="forecast">
+            <h3>🔮 预测主表（销售预估 · 整表覆盖）</h3>
+            <p class="upload-desc">按「销售预估」表头上传：平台/渠道/渠道SKU/运营负责人、2701–2712 预估、预测备注/覆盖时间节点/发货备注、2601–2612 历史等。按 渠道+SKU+FBA+组合+PO+国家 聚合。重新上传将覆盖运营在线修改的值。</p>
+            <label class="file-label">
+              <input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleUpload('forecast', this.files[0])">
+              <span class="btn-primary btn-sm">选择文件</span>
+            </label>
+            <span class="upload-status" id="status-forecast"></span>
+          </div>
+          <div class="upload-zone" data-filetype="platform6">
+            <h3>📊 6平台表（等级30D / 公司级别销量）</h3>
+            <p class="upload-desc">提供「等级30D」「公司级别销量」，按 渠道+SKU+FBA+组合+PO+国家 匹配回灌预测主表（主表已有值不被覆盖）。整表覆盖。</p>
+            <label class="file-label">
+              <input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleUpload('platform6', this.files[0])">
+              <span class="btn-primary btn-sm">选择文件</span>
+            </label>
+            <span class="upload-status" id="status-platform6"></span>
+          </div>
+          <div class="upload-zone" data-filetype="aftersales">
+            <h3>📉 售后率表（云端同步）</h3>
+            <p class="upload-desc">提供「售后率」，按 渠道+SKU+FBA+组合+PO+国家 匹配。整表覆盖。</p>
+            <label class="file-label">
+              <input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleUpload('aftersales', this.files[0])">
+              <span class="btn-primary btn-sm">选择文件</span>
+            </label>
+            <span class="upload-status" id="status-aftersales"></span>
           </div>
           <div class="upload-zone" data-filetype="delivery">
             <h3>📦 12月发货与采购交付明细（管理员上传，同步云端）</h3>
@@ -474,7 +501,7 @@
       <div id="operation-pagination" class="pagination-wrap"></div>
     </div>
 
-    <!-- ===== 预测面板（空白框架，等待具体需求） ===== -->
+    <!-- ===== 预测工作台 ===== -->
     <div id="screen-forecast" class="screen">
       <div class="topbar">
         <h1>🔮 预测工作台</h1>
@@ -482,20 +509,22 @@
           <span id="forecast-username" class="user-badge"></span>
           <span id="forecast-last-update" class="data-status" style="font-size:11px"></span>
           <button class="btn-sm" onclick="Sync.pullAndRefresh()" title="从 Supabase 拉取最新数据">🔄 云端刷新</button>
+          <button class="btn-primary btn-sm" onclick="ForecastUI.exportAll()" title="按销售预估模板导出全表">⬇️ 导出全表</button>
           <button class="btn-sm" onclick="showUsageGuide()" title="使用说明">📖 使用说明</button>
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
       </div>
       <div class="table-toolbar">
         <div class="search-wrap">
-          <input type="text" id="forecast-search-sku" placeholder="🔍 搜索SKU" oninput="ForecastUI.renderTable()">
+          <input type="text" id="forecast-search-sku" placeholder="🔍 搜索SKU" oninput="ForecastUI.onSkuSearch()">
           <button type="button" class="search-clear" onclick="ForecastUI.clearSkuFilter()" title="清除">×</button>
         </div>
-      </div>
-      <div class="empty-placeholder" style="padding:60px 20px;text-align:center;color:var(--text-muted);">
-        <div style="font-size:48px;margin-bottom:16px">🔮</div>
-        <div style="font-size:18px;font-weight:600;margin-bottom:8px">预测看板内容待配置</div>
-        <div style="font-size:13px">具体展示列与数据源确定后，会在这里呈现预测数据。</div>
+        <button type="button" class="btn-sm" onclick="openSkuBatchModal('ForecastUI')" title="批量粘贴 SKU 搜索">📋 批量搜索</button>
+        <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
+          <span style="font-size:12px;color:var(--text-muted)">列视图：</span>
+          <button type="button" id="forecast-mode-core" class="btn-sm" onclick="ForecastUI.setViewMode('core')">精简</button>
+          <button type="button" id="forecast-mode-all" class="btn-sm" onclick="ForecastUI.setViewMode('all')">全部列</button>
+        </span>
       </div>
       <div id="forecast-table" class="data-table-wrap"></div>
       <div id="forecast-pagination" class="pagination-wrap"></div>
@@ -515,8 +544,8 @@
     <!-- Toast -->
     <div id="toast" class="toast"></div>
   </div>
-  <script defer src="config.js?v=20261218v285"></script>
-  <script defer src="sync_config.js?v=20261218v285"></script>
-  <script defer src="app.js?v=20261218v285"></script>
+  <script defer src="config.js?v=20261218v286"></script>
+  <script defer src="sync_config.js?v=20261218v286"></script>
+  <script defer src="app.js?v=20261218v286"></script>
 </body>
 </html>
