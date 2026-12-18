@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261218v287';
+const APP_CODE_VERSION = '20261218v288';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8336,9 +8336,11 @@ function loadSharedMetaOnce() {
   try { loadAnnouncementFromCloud(); } catch (e) {}
   try { loadOperationAnnouncementFromCloud(); } catch (e) {}
 }
-const _idle = (window.requestIdleCallback)
-  ? (fn) => requestIdleCallback(fn, { timeout: 6000 })
-  : (fn) => setTimeout(fn, 2500);
+// 用函数声明（可提升），避免任何早期调用落在 const 初始化之前导致脚本中断
+function _idle(fn) {
+  if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 6000 });
+  else setTimeout(fn, 2500);
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   // 页面加载时初始化 Sync（若内置/本地有配置则自动连云端），避免重复调用；登录后若本地无数据再后台自动拉取。
