@@ -8105,6 +8105,10 @@ async function handleAdminLogin() {
     if (conf) { try { const c = JSON.parse(conf); $('#supabase-url').value = c.url || ''; $('#supabase-key').value = c.key || ''; } catch (e) {} }
     AdminUI.renderSyncTypeList();
     Screen.show('screen-admin');
+    // v287：管理员进入后台后才启动轮询/共享元信息/Excel 组件预加载（不影响角色选择页首屏）
+    try { Sync.startAutoRefresh(25000); } catch (e) {}
+    try { loadSharedMetaOnce(); } catch (e) {}
+    try { preloadXLSXWhenIdle(); } catch (e) {}
     // 管理员：始终从云端恢复人员/数据并刷新界面（避免版本升级清空本地后界面不刷新）
     if (Sync.enabled) {
       Sync.pullAllWithGlobalProgress();
@@ -8251,6 +8255,9 @@ function restoreSession() {
       if (conf) { try { const c = JSON.parse(conf); $('#supabase-url').value = c.url || ''; $('#supabase-key').value = c.key || ''; } catch (e) {} }
       AdminUI.renderSyncTypeList();
       Screen.show('screen-admin');
+      try { Sync.startAutoRefresh(25000); } catch (e) {}
+      try { loadSharedMetaOnce(); } catch (e) {}
+      try { preloadXLSXWhenIdle(); } catch (e) {}
       if (Sync.enabled) Sync.pullAllWithGlobalProgress();
       return;
     }
