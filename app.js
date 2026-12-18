@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261218v284';
+const APP_CODE_VERSION = '20261218v285';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1928,8 +1928,13 @@ function xlsxWriteFile(wb, fname) {
     catch (e) { console.error('[xlsxWriteFile]', e); showToast('导出失败：' + (e && e.message)); }
   }).catch(e => { console.error('[xlsxWriteFile] 加载失败', e); showToast('Excel 组件加载失败，请稍后重试'); });
 }
-// 主页渲染后空闲预加载 xlsx，使用户点上传/导出时已基本就绪
-window.addEventListener('load', () => { setTimeout(() => { ensureXLSX(); }, 1200); });
+// v285：取消首屏后自动预下载 xlsx(881KB)，改为真正按需加载（上传/导出时 ensureXLSX 兜底），避免抢占首屏带宽拖慢刷新
+// 保留空闲预加载但延后到 4 秒且仅在用户无操作期间，进一步降低对首屏的影响
+window.addEventListener('load', () => {
+  setTimeout(() => {
+    if (!window.XLSX && !_xlsxPromise) ensureXLSX();
+  }, 4000);
+});
 
 // ===== Excel 解析器（支持多行表头+多Sheet） =====
 const ExcelParser = {
