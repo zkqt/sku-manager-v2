@@ -12,7 +12,8 @@
   <script>
   (function(){
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', function(){
+      // 不依赖 load 事件（GitHub Pages 国内加载慢，load 可能十几秒后才触发），尽早注册开始缓存
+      (function registerNow(){
         navigator.serviceWorker.register('sw.js?v=20261218v290').then(function(reg){
           // 发现后台抓到了新版本：提示用户点一下刷新（不强制打断操作）
           reg.addEventListener('updatefound', function(){
