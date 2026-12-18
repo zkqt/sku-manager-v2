@@ -30,11 +30,18 @@ body { font-family: -apple-system, "Microsoft YaHei", "Segoe UI", sans-serif; ba
 #screen-role.active { display: flex !important; flex-direction: column; overflow-y: auto; }
 #screen-admin.active { display: block !important; overflow-y: auto; }
 
-/* ===== 主页 / 角色选择 ===== */
-#screen-role { flex-direction: column; align-items: stretch; justify-content: flex-start; background: #0f172a; padding: 0; }
+/* ===== 主页 / 角色选择（无 Hero，直接展示角色页） ===== */
+#screen-role { flex-direction: column; align-items: stretch; justify-content: flex-start; background: #f8fafc; padding: 0; }
 #screen-role.active { display: flex !important; flex-direction: column; overflow-y: auto; }
 
-/* Hero 全屏区 */
+/* 角色页顶栏：左侧品牌 + 右上角管理员入口 */
+.role-page-topbar { position: relative; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: 20px 48px; width: 100%; }
+.role-page-brand { display: flex; align-items: center; gap: 10px; color: #1e293b; font-size: 19px; font-weight: 700; letter-spacing: .5px; }
+.role-page-brand small { font-size: 11px; opacity: .75; font-weight: 600; background: #e2e8f0; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
+.role-admin-btn { width: 38px; height: 38px; border-radius: 50%; border: 1px solid #334155; background: #334155; color: #fff; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.12); transition: background .2s, box-shadow .2s; }
+.role-admin-btn:hover { background: #475569; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+
+/* Hero 全屏区（已下线，样式保留以防回退） */
 .home-hero { position: relative; min-height: 100vh; width: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .home-hero-bg { position: absolute; inset: 0; background: url('hero-bg.jpg') center/cover no-repeat; z-index: 0; }
 .home-hero-overlay { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(15,23,42,0.82) 0%, rgba(15,23,42,0.45) 60%, rgba(15,23,42,0.35) 100%); z-index: 1; }
@@ -133,10 +140,12 @@ body { font-family: -apple-system, "Microsoft YaHei", "Segoe UI", sans-serif; ba
 @keyframes scroll-line { 0%,100% { transform: scaleY(1); opacity: .6; } 50% { transform: scaleY(.4); opacity: .2; } }
 
 /* 角色选择区 */
-.home-roles-section { background: #f8fafc; padding: 72px 48px; display: flex; flex-direction: column; align-items: center; gap: 36px; }
+.home-roles-section { flex: 1; background: #f8fafc; padding: 40px 48px 72px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; }
 .home-section-header { text-align: center; }
 .home-section-header h3 { font-size: 30px; font-weight: 700; color: #1e293b; margin-bottom: 8px; }
 .home-section-header p { font-size: 14px; color: #64748b; }
+.role-update-badge { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px; padding: 6px 14px; border-radius: 20px; background: #fff; border: 1px solid #e2e8f0; color: #64748b; font-size: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+.role-update-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; animation: pulse-dot 2s infinite; }
 .role-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; max-width: 840px; width: 100%; }
 .role-leaderboard-fixed { width: 100%; max-width: 1120px; display: flex; justify-content: center; padding: 0 16px; }
 .home-yesterday-title { font-size: 22px; font-weight: 700; color: #1e293b; text-align: center; margin-top: 48px; }
