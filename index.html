@@ -7,11 +7,33 @@
        所有 JS/CSS 均带 ?v= 版本戳，发版即换 URL 触发重新下载；因此刷新时静态资源可直接命中本地缓存，显著加快首屏。 -->
   <meta http-equiv="Cache-Control" content="no-cache">
   <title>供应链协同管理系统</title>
-  <link rel="stylesheet" href="style.css?v=20261218v288">
+  <link rel="stylesheet" href="style.css?v=20261218v289">
   <!-- 依赖本地化 + defer 延迟加载：仅当本地文件真正加载失败(onerror)时才回退境外 CDN，避免每次首屏都白等一个慢请求 -->
   <script>window.__loadCDN=function(k,u){if(window[k])return;var s=document.createElement('script');s.src=u;document.head.appendChild(s);};</script>
-  <script defer src="supabase.min.js?v=20261218v288" onerror="window.__loadCDN('supabase','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')"></script>
-  <script defer src="lz-string.min.js?v=20261218v288" onerror="window.__loadCDN('LZString','https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js')"></script>
+  <!-- v289 点击排队器：app.js(408KB)从 GitHub Pages 加载较慢，卡片会先于脚本出现。
+       空窗期点角色时把角色排队并显示"加载中"，待 handleRoleLogin 就绪后自动执行，避免"点了没反应"。 -->
+  <script>
+  (function(){
+    var pendingRole = null, timer = null;
+    window.__roleClick = function(role){
+      if (typeof window.handleRoleLogin === 'function') { window.handleRoleLogin(role); return; }
+      pendingRole = role;
+      var t = document.getElementById('toast');
+      if (t) { t.textContent = '正在加载，请稍候…'; t.classList.add('show'); }
+      if (!timer) timer = setInterval(flush, 200);
+      flush();
+      function flush(){
+        if (typeof window.handleRoleLogin === 'function' && pendingRole) {
+          var r = pendingRole; pendingRole = null; clearInterval(timer); timer = null;
+          if (t) t.classList.remove('show');
+          window.handleRoleLogin(r);
+        }
+      }
+    };
+  })();
+  </script>
+  <script defer src="supabase.min.js?v=20261218v289" onerror="window.__loadCDN('supabase','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')"></script>
+  <script defer src="lz-string.min.js?v=20261218v289" onerror="window.__loadCDN('LZString','https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js')"></script>
 </head>
 <body>
   <div id="app">
@@ -34,15 +56,15 @@
           <div id="role-update-time" style="display:none"></div>
         </div>
         <div class="role-cards">
-          <div class="role-card" data-role="forecast" onclick="handleRoleLogin('forecast')">
+          <div class="role-card" data-role="forecast" onclick="window.__roleClick('forecast')">
             <span class="role-icon">🔮</span>
             <span class="role-name">预测</span>
           </div>
-          <div class="role-card" data-role="operation" onclick="handleRoleLogin('operation')">
+          <div class="role-card" data-role="operation" onclick="window.__roleClick('operation')">
             <span class="role-icon">📊</span>
             <span class="role-name">运营</span>
           </div>
-          <div class="role-card" data-role="plan" onclick="handleRoleLogin('plan')">
+          <div class="role-card" data-role="plan" onclick="window.__roleClick('plan')">
             <span class="role-icon">📋</span>
             <span class="role-name">计划</span>
           </div>
@@ -544,8 +566,8 @@
     <!-- Toast -->
     <div id="toast" class="toast"></div>
   </div>
-  <script defer src="config.js?v=20261218v288"></script>
-  <script defer src="sync_config.js?v=20261218v288"></script>
-  <script defer src="app.js?v=20261218v288"></script>
+  <script defer src="config.js?v=20261218v289"></script>
+  <script defer src="sync_config.js?v=20261218v289"></script>
+  <script defer src="app.js?v=20261218v289"></script>
 </body>
 </html>

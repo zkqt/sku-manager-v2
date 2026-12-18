@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261218v288';
+const APP_CODE_VERSION = '20261218v289';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8362,7 +8362,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // v287：角色选择页不启动 25 秒轮询、不发云端请求；这些只在进入工作台后按需启用（见 enterWorkbench）
   // 启动后拉取云端最新使用说明 / 公告：推迟到浏览器空闲，避免在角色页抢首屏带宽
   _idle(loadSharedMetaOnce);
-  $$('.role-card').forEach(card => card.addEventListener('click', () => handleRoleLogin(card.dataset.role)));
+  // v289：角色卡片点击改由 index.html 内联 window.__roleClick 处理（含 app.js 加载慢时的排队兜底），此处不再重复绑定，避免双触发。
   $('#btn-admin-login').addEventListener('click', handleAdminLogin);
   $('#admin-pwd').addEventListener('keydown', e => { if (e.key === 'Enter') handleAdminLogin(); });
   $('#btn-name-login').addEventListener('click', handleNameLogin);
