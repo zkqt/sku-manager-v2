@@ -7,7 +7,34 @@
        所有 JS/CSS 均带 ?v= 版本戳，发版即换 URL 触发重新下载；因此刷新时静态资源可直接命中本地缓存，显著加快首屏。 -->
   <meta http-equiv="Cache-Control" content="no-cache">
   <title>供应链协同管理系统</title>
-  <link rel="stylesheet" href="style.css?v=20261218v289">
+  <link rel="stylesheet" href="style.css?v=20261218v290">
+  <!-- v290 首屏提速：注册 Service Worker，静态资源缓存优先，刷新秒开（GitHub Pages 国内直连太慢）。 -->
+  <script>
+  (function(){
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function(){
+        navigator.serviceWorker.register('sw.js?v=20261218v290').then(function(reg){
+          // 发现后台抓到了新版本：提示用户点一下刷新（不强制打断操作）
+          reg.addEventListener('updatefound', function(){
+            var nw = reg.installing;
+            if (!nw) return;
+            nw.addEventListener('statechange', function(){
+              if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                if (typeof showToast === 'function') showToast('已更新到新版本，点此刷新生效', 'info');
+              }
+            });
+          });
+        }).catch(function(){});
+        // SW 主动通知新版本
+        navigator.serviceWorker.addEventListener('message', function(e){
+          if (e.data && e.data.type === 'NEW_VERSION_AVAILABLE') {
+            if (typeof showToast === 'function') showToast('检测到新版本，刷新页面即可更新', 'info');
+          }
+        });
+      });
+    }
+  })();
+  </script>
   <!-- 依赖本地化 + defer 延迟加载：仅当本地文件真正加载失败(onerror)时才回退境外 CDN，避免每次首屏都白等一个慢请求 -->
   <script>window.__loadCDN=function(k,u){if(window[k])return;var s=document.createElement('script');s.src=u;document.head.appendChild(s);};</script>
   <!-- v289 点击排队器：app.js(408KB)从 GitHub Pages 加载较慢，卡片会先于脚本出现。
@@ -32,8 +59,8 @@
     };
   })();
   </script>
-  <script defer src="supabase.min.js?v=20261218v289" onerror="window.__loadCDN('supabase','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')"></script>
-  <script defer src="lz-string.min.js?v=20261218v289" onerror="window.__loadCDN('LZString','https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js')"></script>
+  <script defer src="supabase.min.js?v=20261218v290" onerror="window.__loadCDN('supabase','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2')"></script>
+  <script defer src="lz-string.min.js?v=20261218v290" onerror="window.__loadCDN('LZString','https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js')"></script>
 </head>
 <body>
   <div id="app">
@@ -566,8 +593,8 @@
     <!-- Toast -->
     <div id="toast" class="toast"></div>
   </div>
-  <script defer src="config.js?v=20261218v289"></script>
-  <script defer src="sync_config.js?v=20261218v289"></script>
-  <script defer src="app.js?v=20261218v289"></script>
+  <script defer src="config.js?v=20261218v290"></script>
+  <script defer src="sync_config.js?v=20261218v290"></script>
+  <script defer src="app.js?v=20261218v290"></script>
 </body>
 </html>
