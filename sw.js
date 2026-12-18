@@ -21,11 +21,11 @@ const CORE_ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
+  // install 阶段绝不做慢网络请求（GitHub Pages 国内每个请求 2-11 秒），
+  // 否则 SW 一直装不完成、无法接管。这里只开缓存 + 立即 skipWaiting，
+  // 真正的资源在首次 fetch 时按需写入（见 staleWhileRevalidate）。
   event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) =>
-      // 逐个缓存，单个失败不影响整体（用 allSettled 语义）
-      Promise.all(CORE_ASSETS.map((u) => cache.add(u).catch(() => null)))
-    ).then(() => self.skipWaiting())
+    caches.open(CACHE_VERSION).then(() => self.skipWaiting())
   );
 });
 
@@ -34,6 +34,16 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
+      .then(() => {
+        // 接管后再后台静默预热核心资源，不阻塞 activate/接管
+        caches.open(CACHE_VERSION).then((cache) => {
+          CORE_ASSETS.forEach((u) => {
+            cache.match(u).then((hit) => {
+              if (!hit) cache.add(u).catch(() => null);
+            });
+          });
+        });
+      })
   );
 });
 
