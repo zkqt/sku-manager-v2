@@ -24,13 +24,13 @@
   </script>
   <!-- v292 并行预取：下面串行加载器按依赖顺序执行(保证 CONFIG/APP_SUPABASE 就绪)，但下载提前并行开始，省掉 208KB supabase 阻塞 app.js 的串行等待 -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/supabase.min.js?v=20261221v304">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/lz-string.min.js?v=20261221v304">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/config.js?v=20261221v304">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/sync_config.js?v=20261221v304">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/app.js?v=20261221v304">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/style.css?v=20261221v304"
-        onerror="this.onerror=null;this.href='style.css?v=20261221v304'">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/supabase.min.js?v=20261221v305">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/lz-string.min.js?v=20261221v305">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/config.js?v=20261221v305">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/sync_config.js?v=20261221v305">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/app.js?v=20261221v305">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@f5cfcc0/style.css?v=20261221v305"
+        onerror="this.onerror=null;this.href='style.css?v=20261221v305'">
   <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
        提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
   <script>
@@ -216,6 +216,7 @@
               <span class="btn-primary btn-sm">选择文件</span>
             </label>
             <span class="upload-status" id="status-forecast"></span>
+            <button type="button" class="btn-sm" style="margin-top:8px;background:#dc3545;color:#fff;border-color:#dc3545" onclick="AdminUI.clearUploadData('forecast')" title="清空云端预测主表（不可恢复，清空后需重新上传）">🗑️ 清空预测主表</button>
           </div>
           <div class="upload-zone" data-filetype="platform6">
             <h3>📊 6平台表（属性/历史/财务/库存/交付字段 · 独立云端表）</h3>
@@ -225,6 +226,7 @@
               <span class="btn-primary btn-sm">选择文件</span>
             </label>
             <span class="upload-status" id="status-platform6"></span>
+            <button type="button" class="btn-sm" style="margin-top:8px;background:#dc3545;color:#fff;border-color:#dc3545" onclick="AdminUI.clearUploadData('platform6')" title="清空云端 6 平台表（不可恢复，清空后需重新上传）">🗑️ 清空 6 平台表</button>
           </div>
           <div class="upload-zone" data-filetype="delivery">
             <h3>📦 12月发货与采购交付明细（管理员上传，同步云端）</h3>
@@ -305,7 +307,7 @@
         <button onclick="const p=document.getElementById('debug-panel');p.style.display=p.style.display==='none'?'block':'none';" style="margin-top:6px;font-size:12px;cursor:pointer;border:1px solid #ccc;background:#f9f9f9;padding:4px 10px;border-radius:4px;">🔍 显示/隐藏解析日志</button>
       </div>
       <div id="tab-personnel" class="tab-content">
-        <div class="personnel-section">
+        <div class="personnel-section cols-4">
           <div class="personnel-col">
             <h3>采购员</h3>
             <div id="personnel-purchase" class="personnel-list"></div>
@@ -331,6 +333,16 @@
               <textarea id="add-operation-names" placeholder="每行一个名字，批量添加" rows="3"></textarea>
               <button class="btn-primary btn-sm" onclick="AdminUI.batchAddPersonnel('operation')">批量添加</button>
               <button class="btn-warn btn-sm" onclick="AdminUI.batchDeletePersonnel('operation')">批量删除</button>
+            </div>
+          </div>
+          <div class="personnel-col">
+            <h3>预测</h3>
+            <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px">可登录「预测」工作台的姓名名单（初始按 6平台表运营负责人）</p>
+            <div id="personnel-forecast" class="personnel-list"></div>
+            <div class="personnel-add">
+              <textarea id="add-forecast-names" placeholder="每行一个名字，批量添加" rows="3"></textarea>
+              <button class="btn-primary btn-sm" onclick="AdminUI.batchAddPersonnel('forecast')">批量添加</button>
+              <button class="btn-warn btn-sm" onclick="AdminUI.batchDeletePersonnel('forecast')">批量删除</button>
             </div>
           </div>
         </div>
@@ -601,7 +613,7 @@
   <!-- v291 串行 CDN 加载器：优先 jsDelivr(快20倍)，失败回退本站；按依赖顺序加载保证 CONFIG/APP_SUPABASE 就绪 -->
   <script>
   (function(){
-    var V = '20261221v304';
+    var V = '20261221v305';
     var CDN = window.__CDN_BASE;
     var queue = ['supabase.min.js','lz-string.min.js','config.js','sync_config.js','app.js'];
     function loadOne(file, done){

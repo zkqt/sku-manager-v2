@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v304';
+const APP_CODE_VERSION = '20261221v305';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1528,11 +1528,15 @@ const Store = {
   },
 
   getPersonnel() {
-    const raw = this._get('personnel') || { purchase: [], plan: [], operation: [] };
+    const raw = this._get('personnel') || { purchase: [], plan: [], operation: [], forecast: [] };
     // 返回深拷贝，防止调用方直接修改对象引用导致 localStorage / 云端被意外覆盖
     const p = JSON.parse(JSON.stringify(raw));
     if (!p.admins || typeof p.admins !== 'object') p.admins = {};
-    ['purchase', 'plan', 'operation'].forEach(r => { if (!Array.isArray(p.admins[r])) p.admins[r] = []; });
+    // v305：新增 forecast（预测登录名单）；旧数据没有该字段时自动补空数组
+    ['purchase', 'plan', 'operation', 'forecast'].forEach(r => {
+      if (!Array.isArray(p[r])) p[r] = [];
+      if (!Array.isArray(p.admins[r])) p.admins[r] = [];
+    });
     if (!Array.isArray(p.categoryManagers)) p.categoryManagers = [];
     return p;
   },
@@ -4427,6 +4431,36 @@ const AdminUI = {
     });
   },
 
+  // v305：管理后台「🗑️ 清空」按钮（预测主表 / 6平台表）——清空本地与云端，需重新上传
+  clearUploadData(type) {
+    const labels = { forecast: '预测主表', platform6: '6平台表' };
+    const label = labels[type] || type;
+    const all = Store.getData(type) || [];
+    if (all.length === 0) { showToast('当前没有' + label + '数据', 'error'); return; }
+    if (!confirm(`⚠️ 确定清空云端「${label}」？\n\n将删除全部 ${all.length} 条数据并同步到云端，不可恢复；清空后需重新上传文件。`)) return;
+    const count = all.length;
+    Store.setData(type, []).then(() => {
+      // 清空后不再显示旧上传时间（与“未上传”一致）
+      try {
+        const u = Store.getUpdateTimes();
+        delete u[type];
+        Store._set('update_times', u);
+        if (typeof Sync !== 'undefined' && Sync.enabled) Sync.push('update_times', u);
+      } catch (e) { debugLog('[clearUploadData] 重置上传时间失败: ' + (e && e.message)); }
+      const el = $('#status-' + type);
+      if (el) { el.textContent = ''; el.className = 'upload-status'; }
+      Store.addHistory({ user: '管理员', role: 'admin', action: '清空' + label, detail: '清除 ' + count + ' 条' });
+      this.updateDataStatus();
+      this.renderUploadSummary();
+      try { if (typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); } catch (e) { debugLog('[clearUploadData] refresh err: ' + e.message); }
+      showToast('已清空' + label + '，共清除 ' + count + ' 条', 'success');
+    }).catch(err => {
+      const detail = (err && (err.message || err.error_description || JSON.stringify(err))) || '未知错误';
+      debugLog('[AdminUI.clearUploadData] 失败: ' + detail);
+      showToast('清空失败：' + detail, 'error');
+    });
+  },
+
   // 重建批次索引：根据当前云端 supplier 数据，为每个采购员重算「本次上传 SKU 集合」(activeKeys)。
   // 解决“重新上传后采购看板仍显示旧 SKU”的问题——当 supplier_meta 里 activeKeys 缺失/损坏时一键修复，
   // 无需再次上传文件。逻辑：对每个 buyer，取 _batchId 最新批次的行集合；若全部无 _batchId，则退化为该 buyer 全量。
@@ -4547,6 +4581,7 @@ const AdminUI = {
     bindList(p.purchase, 'personnel-purchase', 'removePersonnel', 'purchase');
     bindList(p.plan, 'personnel-plan', 'removePersonnel', 'plan');
     bindList(p.operation, 'personnel-operation', 'removePersonnel', 'operation');
+    bindList(p.forecast, 'personnel-forecast', 'removePersonnel', 'forecast');
     const admins = p.admins || {};
     bindList(admins.purchase, 'personnel-admin-purchase', 'removeAdmin', 'purchase', 'admin-tag');
     bindList(admins.plan, 'personnel-admin-plan', 'removeAdmin', 'plan', 'admin-tag');
@@ -8607,11 +8642,11 @@ function checkNameInData(role, name) {
            whitelist.some(r => nameMatches(r.buyer, name));
   }
   if (role === 'forecast') {
-    // 预测看板为空白框架，校验放宽：姓名出现在任一角色名单/管理员名单，或销量表中任一负责人即可进入。
-    const inAnyRoster = ['purchase', 'plan', 'operation'].some(r => (personnel[r] || []).some(n => normalizeText(n) === nameNorm));
-    const inAnyAdmin = Object.values(personnel.admins || {}).some(arr => (arr || []).some(n => normalizeText(n) === nameNorm));
-    return inAnyRoster || inAnyAdmin ||
-           sales.some(r => nameMatches(r.opManager, name) || nameMatches(r.planManager, name) || nameMatches(r.priorityBuyer, name));
+    // v305：预测看板独立登录名单（人员管理 → 预测）；名单已配置时只认名单 + 预测管理员，
+    // 名单未配置（旧数据/首次）时回退 6平台表「运营负责人」，保证仍可登录
+    if ((personnel.forecast || []).length > 0) return false;
+    const p6 = Store.getData('platform6') || [];
+    return p6.some(r => nameMatches(r.opManager, name));
   }
   return false;
 }
@@ -8800,8 +8835,8 @@ function maybeAutoPull() {
   const cloudTypes = SYNC_TYPES.filter(t => !t.localOnly && !t.hidden).map(t => t.key);
   const personnelHasData = (() => {
     const p = Store.getPersonnel();
-    return (p.purchase || []).length || (p.plan || []).length || (p.operation || []).length ||
-      (p.admins && ((p.admins.purchase || []).length || (p.admins.plan || []).length || (p.admins.operation || []).length));
+    return (p.purchase || []).length || (p.plan || []).length || (p.operation || []).length || (p.forecast || []).length ||
+      (p.admins && ((p.admins.purchase || []).length || (p.admins.plan || []).length || (p.admins.operation || []).length || (p.admins.forecast || []).length));
   })();
   const criticalMissing = cloudTypes.some(t => {
     if (t === 'personnel') return !personnelHasData;
@@ -8851,9 +8886,9 @@ function applyPersonnelFromRemote(payload) {
   const arr = x => Array.isArray(x) ? x : [];
   // 云端完全没有任何名单数据时，保留本地（避免首次使用/云端空副本清空本地名单）
   const cloudHasAny =
-    arr(payload.purchase).length + arr(payload.plan).length + arr(payload.operation).length > 0 ||
+    arr(payload.purchase).length + arr(payload.plan).length + arr(payload.operation).length + arr(payload.forecast).length > 0 ||
     arr(payload.categoryManagers).length > 0 ||
-    (payload.admins && (arr(payload.admins.purchase).length + arr(payload.admins.plan).length + arr(payload.admins.operation).length) > 0);
+    (payload.admins && (arr(payload.admins.purchase).length + arr(payload.admins.plan).length + arr(payload.admins.operation).length + arr(payload.admins.forecast).length) > 0);
   if (!cloudHasAny) return;
   // 云端权威：人员名单由管理员在云端维护，拉取时直接用云端覆盖本地。
   // 本地编辑会立即 push 到云端（见 Store.setPersonnel），因此本地修改不会丢失；
@@ -8862,11 +8897,13 @@ function applyPersonnelFromRemote(payload) {
     purchase: arr(payload.purchase),
     plan: arr(payload.plan),
     operation: arr(payload.operation),
+    forecast: arr(payload.forecast),
     categoryManagers: arr(payload.categoryManagers),
     admins: {
       purchase: arr((payload.admins || {}).purchase),
       plan: arr((payload.admins || {}).plan),
       operation: arr((payload.admins || {}).operation),
+      forecast: arr((payload.admins || {}).forecast),
     },
   };
   Store._set('personnel', out);

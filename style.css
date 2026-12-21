@@ -250,6 +250,7 @@ body { font-family: -apple-system, "Microsoft YaHei", "Segoe UI", sans-serif; ba
 
 /* ===== 人员管理 ===== */
 .personnel-section { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.personnel-section.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .personnel-col { background: var(--card-bg); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .personnel-col h3 { margin-bottom: 12px; font-size: 16px; }
 .personnel-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; min-height: 60px; }
@@ -682,7 +683,7 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 }
 @media (max-width: 768px) {
   .upload-grid { grid-template-columns: 1fr; }
-  .personnel-section { grid-template-columns: 1fr; }
+  .personnel-section, .personnel-section.cols-4 { grid-template-columns: 1fr; }
   .leaderboard { min-width: 240px; }
 }
 
