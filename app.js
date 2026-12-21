@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v294';
+const APP_CODE_VERSION = '20261221v295';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1856,7 +1856,7 @@ const Store = {
 
   clearAll() {
     this._memCache.clear();
-    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
+    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
       localStorage.removeItem(this._key('data_' + t));
     });
     localStorage.removeItem(this._key('personnel'));
@@ -4470,7 +4470,8 @@ const AdminUI = {
 
   renderUploadSummary() {
     const types = [
-      { key: 'sales', label: '销量库存大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' }, { key: 'delivery', label: '发货交付明细' },
+      { key: 'sales', label: '销量库存大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
+      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'delivery', label: '发货交付明细' },
       { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
       { key: 'replenish', label: '需补订单' },
       { key: 'goods', label: '货品表' },
@@ -4484,7 +4485,7 @@ const AdminUI = {
   },
 
   updateDataStatus() {
-    const total = ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
+    const total = ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
     const lastUpd = Store.getLastUpdateText();
     const el = $('#admin-data-status');
     if (el) el.innerHTML = `共 <strong>${total}</strong> 条　|　<span style="color:var(--text-muted)">最后更新: ${lastUpd}</span>`;
@@ -4495,7 +4496,8 @@ const AdminUI = {
   renderUpdateTimes() {
     const u = Store.getUpdateTimes();
     const types = [
-      { key: 'sales', label: '销量大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' }, { key: 'delivery', label: '发货交付' },
+      { key: 'sales', label: '销量大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
+      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'delivery', label: '发货交付' },
       { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
       { key: 'replenish', label: '需补订单' },
       { key: 'goods', label: '货品表' },
@@ -4696,7 +4698,7 @@ const AdminUI = {
     this.renderHistory();
     this.updateDataStatus();
     this.renderUploadSummary();
-    ['sales', 'ops_detail', 'est_sales', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist'].forEach(t => {
+    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist'].forEach(t => {
       const el = $('#status-' + t);
       if (el) { el.textContent = ''; el.className = 'upload-status'; }
     });
