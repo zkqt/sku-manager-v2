@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v305';
+const APP_CODE_VERSION = '20261221v306';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3601,6 +3601,484 @@ const FORECAST_EXPORT_COLS = [
   { f: 's2701', l: '2701' }, { f: 's2702', l: '2702' },
   { f: 'shipNote', l: '发货备注' },
 ];
+
+// ===== v306：预测导出——填进 xlsm 模板（保留 WPS 宏 JDEData.bin 与「结果」表，只写「销量预测」sheet）=====
+// 模板 = 桌面「销售预估-表头已改-1201.xlsm」原文件字节（内嵌 base64，内含宏与样式，勿改）；
+// 导出时只替换 zip 里的 xl/worksheets/sheet1.xml（追加数据行）+ xl/workbook.xml（筛选范围），其余条目原样拷贝。
+const FORECAST_TEMPLATE_XLSM_B64 = [
+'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',
+].join('');
+const FORECAST_TEMPLATE_SHEET = 'xl/worksheets/sheet1.xml';
+// 模板里 sheet1.xml / workbook.xml 原始内容（与 zip 内解压结果逐字节一致，test 校验），避免依赖 DecompressionStream
+const FORECAST_TEMPLATE_SHEET_XML = String.raw`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:etc="http://www.wps.cn/officeDocument/2017/etCustomData"><sheetPr codeName="Sheet1"><tabColor rgb="FF00B0F0"/></sheetPr><dimension ref="A1:Z1"/><sheetViews><sheetView tabSelected="1" zoomScale="90" zoomScaleNormal="90" workbookViewId="0"><pane xSplit="8" ySplit="1" topLeftCell="I2" activePane="bottomRight" state="frozen"/><selection/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="Z1" sqref="Z$1:AA$1048576"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="9" defaultRowHeight="14.25"/><cols><col min="1" max="1" width="5.69166666666667" style="3" customWidth="1"/><col min="2" max="2" width="5.34166666666667" style="3" customWidth="1"/><col min="3" max="3" width="13.125" style="4" customWidth="1"/><col min="4" max="4" width="3.60833333333333" style="4" customWidth="1" outlineLevel="1"/><col min="5" max="5" width="2.79166666666667" style="4" customWidth="1" outlineLevel="1"/><col min="6" max="7" width="4.06666666666667" style="3" customWidth="1"/><col min="8" max="8" width="5.34166666666667" style="3" customWidth="1" outlineLevel="1"/><col min="9" max="10" width="5.375" style="5" customWidth="1"/><col min="11" max="13" width="5.375" style="6" customWidth="1"/><col min="14" max="14" width="5.375" style="5" customWidth="1"/><col min="15" max="20" width="5.375" style="3" customWidth="1"/><col min="21" max="22" width="9" style="3"/><col min="23" max="23" width="8.125" style="3" customWidth="1"/><col min="24" max="25" width="9" style="3"/><col min="26" max="26" width="8.125" style="3" customWidth="1"/><col min="27" max="16384" width="9" style="3"/></cols><sheetData><row r="1" s="2" customFormat="1" ht="47" customHeight="1" spans="1:26"><c r="A1" s="7" t="s"><v>0</v></c><c r="B1" s="7" t="s"><v>1</v></c><c r="C1" s="8" t="s"><v>2</v></c><c r="D1" s="9" t="s"><v>3</v></c><c r="E1" s="8" t="s"><v>4</v></c><c r="F1" s="10" t="s"><v>5</v></c><c r="G1" s="10" t="s"><v>6</v></c><c r="H1" s="11" t="s"><v>7</v></c><c r="I1" s="12"><v>2701</v></c><c r="J1" s="12"><v>2702</v></c><c r="K1" s="12"><v>2703</v></c><c r="L1" s="12"><v>2704</v></c><c r="M1" s="12"><v>2705</v></c><c r="N1" s="12"><v>2706</v></c><c r="O1" s="12"><v>2707</v></c><c r="P1" s="12"><v>2708</v></c><c r="Q1" s="12"><v>2709</v></c><c r="R1" s="12"><v>2710</v></c><c r="S1" s="12"><v>2711</v></c><c r="T1" s="12"><v>2712</v></c><c r="U1" s="13" t="s"><v>8</v></c><c r="V1" s="13" t="s"><v>9</v></c><c r="W1" s="14" t="s"><v>10</v></c><c r="X1" s="2"><v>2701</v></c><c r="Y1" s="2"><v>2702</v></c><c r="Z1" s="15" t="s"><v>11</v></c></row></sheetData><sheetProtection formatCells="0" insertHyperlinks="0" autoFilter="0"/><autoFilter ref="A1:Z1" xmlns:etc="http://www.wps.cn/officeDocument/2017/etCustomData" etc:filterBottomFollowUsedRange="0"><extLst/></autoFilter><pageMargins left="0.75" right="0.75" top="1" bottom="1" header="0.5" footer="0.5"/><pageSetup paperSize="9" orientation="portrait"/><headerFooter/></worksheet>`;
+const FORECAST_TEMPLATE_WORKBOOK_XML = String.raw`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:dbsheet="http://web.wps.cn/et/2021/dbsheet" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x15" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><fileVersion appName="xl" lastEdited="3" lowestEdited="5" rupBuild="9302"/><workbookPr codeName="ThisWorkbook"/><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="x15"><x15ac:absPath url="C:\Users\wsy\Desktop\" xmlns:x15ac="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac"/></mc:Choice></mc:AlternateContent><bookViews><workbookView windowWidth="27945" windowHeight="11805" tabRatio="711"/></bookViews><sheets><sheet name="销量预测" sheetId="3" r:id="rId1"/><sheet name="结果" sheetId="68" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">销量预测!$A$1:$Z$1</definedName><definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">结果!$A$1:$P$1</definedName></definedNames><calcPr calcId="191029"/><extLst><ext uri="{B58B0392-4F1F-4190-BB64-5DF3571DCE5F}" xmlns:xcalcf="http://schemas.microsoft.com/office/spreadsheetml/2018/calcfeatures"><xcalcf:calcFeatures><xcalcf:feature name="microsoft.com:RD"/><xcalcf:feature name="microsoft.com:Single"/><xcalcf:feature name="microsoft.com:FV"/><xcalcf:feature name="microsoft.com:CNMTM"/><xcalcf:feature name="microsoft.com:LET_WF"/><xcalcf:feature name="microsoft.com:LAMBDA_WF"/><xcalcf:feature name="microsoft.com:ARRAYTEXT_WF"/></xcalcf:calcFeatures></ext></extLst></workbook>`;
+// 导出 26 列中按数字写入的字段（p2701–p2712 / 发货总量 / 2701·2702 发货建议）
+const FC_EXPORT_NUM_FIELDS = new Set([...FUTURE_MONTHS.map(m => 'p' + m), 'shipTotal', 's2701', 's2702']);
+
+function fcB64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+let _fcCrcTable = null;
+function fcCrc32(bytes) {
+  if (!_fcCrcTable) {
+    _fcCrcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      _fcCrcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = _fcCrcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+async function fcDeflateRaw(bytes) {
+  if (typeof CompressionStream === 'undefined') return null;
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const buf = await new Response(stream).arrayBuffer();
+    return new Uint8Array(buf);
+  } catch (e) { return null; }
+}
+
+// 读取 zip 中央目录：保留每条原始中央记录（未改条目原样输出）
+function fcZipRead(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('模板不是有效 zip/xlsm');
+  const total = dv.getUint16(eocd + 10, true);
+  const cdOffset = dv.getUint32(eocd + 16, true);
+  const commentLen = dv.getUint16(eocd + 20, true);
+  const comment = bytes.subarray(eocd + 22, eocd + 22 + commentLen);
+  const entries = [];
+  let p = cdOffset;
+  for (let i = 0; i < total; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('模板 zip 中央目录损坏');
+    const flags = dv.getUint16(p + 8, true);
+    const method = dv.getUint16(p + 10, true);
+    const crc = dv.getUint32(p + 16, true);
+    const csize = dv.getUint32(p + 20, true);
+    const usize = dv.getUint32(p + 24, true);
+    const nlen = dv.getUint16(p + 28, true);
+    const elen = dv.getUint16(p + 30, true);
+    const clen = dv.getUint16(p + 32, true);
+    const relOffset = dv.getUint32(p + 42, true);
+    const nameBytes = bytes.subarray(p + 46, p + 46 + nlen);
+    const extraBytes = bytes.subarray(p + 46 + nlen, p + 46 + nlen + elen);
+    const name = new TextDecoder('utf-8').decode(nameBytes);
+    const recLen = 46 + nlen + elen + clen;
+    const localNameLen = dv.getUint16(relOffset + 26, true);
+    const localExtraLen = dv.getUint16(relOffset + 28, true);
+    const dataStart = relOffset + 30 + localNameLen + localExtraLen;
+    entries.push({
+      name, flags, method, crc, csize, usize, relOffset, dataStart,
+      dataEnd: dataStart + csize,
+      ltime: dv.getUint16(relOffset + 10, true), ldate: dv.getUint16(relOffset + 12, true),
+      nameBytes, extraBytes, rawCd: bytes.subarray(p, p + recLen),
+    });
+    p += recLen;
+  }
+  return { entries, cdOffset, comment };
+}
+
+// 重建 zip：replacements = { 条目名: Uint8Array(未压缩新内容) }；其余条目（含宏 JDEData.bin、结果表）原样拷贝
+async function fcZipPatch(origBytes, replacements) {
+  const { entries, comment } = fcZipRead(origBytes);
+  const chunks = [];
+  const newCd = [];
+  let offset = 0;
+  const pushBytes = (b) => { chunks.push(b); offset += b.length; };
+  for (const e of entries) {
+    const newOffset = offset;
+    if (Object.prototype.hasOwnProperty.call(replacements, e.name)) {
+      const raw = replacements[e.name];
+      const usize = raw.length;
+      const crc = fcCrc32(raw);
+      let comp = await fcDeflateRaw(raw);
+      let method = 8;
+      if (!comp || comp.length >= usize) { comp = raw; method = 0; }
+      const csize = comp.length;
+      const lh = new Uint8Array(30);
+      const ldv = new DataView(lh.buffer);
+      ldv.setUint32(0, 0x04034b50, true);
+      ldv.setUint16(4, 20, true);            // version needed
+      ldv.setUint16(6, 0, true);             // flags
+      ldv.setUint16(8, method, true);
+      ldv.setUint16(10, e.ltime, true);
+      ldv.setUint16(12, e.ldate, true);
+      ldv.setUint32(14, crc, true);
+      ldv.setUint32(18, csize, true);
+      ldv.setUint32(22, usize, true);
+      ldv.setUint16(26, e.nameBytes.length, true);
+      ldv.setUint16(28, e.extraBytes.length, true);
+      pushBytes(lh); pushBytes(e.nameBytes); pushBytes(e.extraBytes); pushBytes(comp);
+      const cd = new Uint8Array(e.rawCd);
+      const cdv = new DataView(cd.buffer);
+      cdv.setUint16(8, 0, true);
+      cdv.setUint16(10, method, true);
+      cdv.setUint32(16, crc, true);
+      cdv.setUint32(20, csize, true);
+      cdv.setUint32(24, usize, true);
+      cdv.setUint32(42, newOffset, true);
+      newCd.push(cd);
+    } else {
+      let end = e.dataEnd;
+      if (e.flags & 8) { // 数据描述符（模板没有，兜底）
+        const sig = end + 4 <= origBytes.length && new DataView(origBytes.buffer, origBytes.byteOffset).getUint32(end, true) === 0x08074b50;
+        end += sig ? 16 : 12;
+      }
+      pushBytes(origBytes.subarray(e.relOffset, end));
+      const cd = new Uint8Array(e.rawCd);
+      new DataView(cd.buffer).setUint32(42, newOffset, true);
+      newCd.push(cd);
+    }
+  }
+  const cdOffset = offset;
+  for (const cd of newCd) pushBytes(cd);
+  const cdSize = offset - cdOffset;
+  const eocd = new Uint8Array(22 + comment.length);
+  const edv = new DataView(eocd.buffer);
+  edv.setUint32(0, 0x06054b50, true);
+  edv.setUint16(8, entries.length, true);
+  edv.setUint16(10, entries.length, true);
+  edv.setUint32(12, cdSize, true);
+  edv.setUint32(16, cdOffset, true);
+  edv.setUint16(20, comment.length, true);
+  eocd.set(comment, 22);
+  pushBytes(eocd);
+  const out = new Uint8Array(offset);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+
+function fcColLetter(i) {
+  let s = '';
+  i += 1;
+  while (i > 0) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); }
+  return s;
+}
+function fcStripXmlCtrl(s) { return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ''); }
+function fcEscXmlText(s) { return fcStripXmlCtrl(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+// 生成「销量预测」新 sheet XML：保留模板表头行（含样式/冻结/筛选），从第 2 行起追加数据（inlineStr 文本 + 数字）
+function fcBuildForecastSheetXml(tplXml, aoa, cols) {
+  const ncols = cols.length;
+  const lastRow = aoa.length + 1;
+  const lastCol = fcColLetter(ncols - 1);
+  const rowsOut = [];
+  for (let ri = 0; ri < aoa.length; ri++) {
+    const r = ri + 2;
+    const vals = aoa[ri];
+    const cells = [];
+    for (let ci = 0; ci < ncols; ci++) {
+      const v = vals[ci];
+      if (v === undefined || v === null) continue;
+      const s = fcStripXmlCtrl(v);
+      if (s === '') continue;
+      const ref = fcColLetter(ci) + r;
+      let num = null;
+      if (FC_EXPORT_NUM_FIELDS.has(cols[ci].f)) {
+        const t = s.trim();
+        if (/^-?(?:\d+\.?\d*|\.\d+)$/.test(t)) {
+          const n = Number(t);
+          if (isFinite(n) && Math.abs(n) < 1e15) num = n;
+        }
+      }
+      if (num !== null) {
+        cells.push(`<c r="${ref}"><v>${num}</v></c>`);
+      } else {
+        const sp = /^\s|\s$|[\n\t]/.test(s) ? ' xml:space="preserve"' : '';
+        cells.push(`<c r="${ref}" t="inlineStr"><is><t${sp}>${fcEscXmlText(s)}</t></is></c>`);
+      }
+    }
+    rowsOut.push(`<row r="${r}" spans="1:${ncols}">${cells.join('')}</row>`);
+  }
+  let xml = tplXml;
+  xml = xml.replace(/<dimension ref="[^"]*"\s*\/>/, () => `<dimension ref="A1:${lastCol}${lastRow}"/>`);
+  const m = xml.match(/<sheetData>([\s\S]*?)<\/sheetData>/);
+  if (!m) throw new Error('模板缺少 sheetData');
+  const headerRows = m[1];
+  xml = xml.replace(/<sheetData>[\s\S]*?<\/sheetData>/, () => `<sheetData>${headerRows}${rowsOut.join('')}</sheetData>`);
+  xml = xml.replace(/<autoFilter ref="A1:[A-Z]+1"/, (mt) => mt.replace(/ref="[^"]*"/, `ref="A1:${lastCol}${lastRow}"`));
+  return { xml, lastRow, lastCol };
+}
+
+function fcPatchWorkbookFilter(xml, lastRow, lastCol) {
+  const oldRef = '销量预测!$A$1:$Z$1';
+  const newRef = `销量预测!$A$1:$${lastCol}$${lastRow}`;
+  return xml.split(oldRef).join(newRef);
+}
+
+// 生成导出的 xlsm 字节：模板原样 + 仅替换 sheet1/workbook.xml
+async function fcBuildForecastXlsmBytes(aoa) {
+  const tpl = fcB64ToBytes(FORECAST_TEMPLATE_XLSM_B64);
+  const sheetRes = fcBuildForecastSheetXml(FORECAST_TEMPLATE_SHEET_XML, aoa, FORECAST_EXPORT_COLS);
+  const wbXml = fcPatchWorkbookFilter(FORECAST_TEMPLATE_WORKBOOK_XML, sheetRes.lastRow, sheetRes.lastCol);
+  const enc = new TextEncoder();
+  return fcZipPatch(tpl, {
+    [FORECAST_TEMPLATE_SHEET]: enc.encode(sheetRes.xml),
+    'xl/workbook.xml': enc.encode(wbXml),
+  });
+}
+
+function fcDownloadBytes(bytes, filename, mime) {
+  const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { try { a.remove(); } catch (e) {} URL.revokeObjectURL(url); }, 1500);
+}
 
 const COLS = {
   // 运营视图列（v281：移除原供应商库存/现货箱单/可交/交期/采购备注，改为 NS 差异表现货库存）
@@ -8513,9 +8991,8 @@ const ForecastUI = {
     if (this._predict) this.renderPredictModal();
   },
 
-  // ---- 导出全表：严格按 xlsm 模板（销量预测 26列 + 结果 16列），运营编辑值(_edited)优先 ----
+  // ---- 导出：直接填进 xlsm 模板（只写「销量预测」sheet 数据行；「结果」表与 WPS 宏原样保留，下载后运营自己启用宏）----
   async exportAll() {
-    await ensureXLSX();
     const all = this.isAdmin ? buildForecastRows() : this.getData();
     if (!all.length) { showToast('暂无预测数据可导出', 'error'); return; }
     // 运营在线改过的值优先，覆盖时间节点按短日期导出
@@ -8523,33 +9000,17 @@ const ForecastUI = {
       const v = (r._edited && Object.prototype.hasOwnProperty.call(r._edited, f)) ? r._edited[f] : (r[f] ?? '');
       return (v === undefined || v === null) ? '' : (f === 'coverNode' ? fcShortDate(v) : v);
     };
-    const wsCols = FORECAST_EXPORT_COLS;
-    const aoa = [wsCols.map(c => c.l)];
-    all.forEach(r => aoa.push(wsCols.map(c => getv(r, c.f))));
-
-    // 结果 sheet：任务ID / 平台 / 渠道 / SKU / FBA / 组合 / PO / 国家 / 运营负责人 / 月份 / 销量预估 / 发货建议 / 销售预估备注 / 覆盖时间节点 / 发货总量 / 发货备注
-    const resultAoa = [['任务ID','平台','渠道','渠道SKU','是否FBA','是否组合','是否PO','国家','运营负责人','月份','销量预估','发货建议','销售预估备注','覆盖时间节点','发货总量','发货备注']];
-    let taskId = 0;
-    all.forEach(r => {
-      FUTURE_MONTHS.forEach(m => {
-        const qty = getv(r, 'p' + m);
-        if (qty === '' || qty == null) return;
-        taskId++;
-        const shipAdvice = SHIP_MONTHS.includes(m) ? getv(r, 's' + m) : '';
-        resultAoa.push([taskId, getv(r, 'platform'), getv(r, 'channel'), getv(r, 'channelSku'), getv(r, 'isFba'), getv(r, 'isCombo'), getv(r, 'isPo'), getv(r, 'country'), getv(r, 'opManager'),
-          m, qty, shipAdvice, getv(r, 'forecastNote'), getv(r, 'coverNode'), getv(r, 'shipTotal'), getv(r, 'shipNote')]);
-      });
-    });
-    const wb = XLSX.utils.book_new();
-    const ws1 = XLSX.utils.aoa_to_sheet(aoa);
-    ws1['!cols'] = wsCols.map(c => ({ wch: c.l.length >= 8 ? 18 : 10 }));
-    XLSX.utils.book_append_sheet(wb, ws1, '销量预测');
-    const ws2 = XLSX.utils.aoa_to_sheet(resultAoa);
-    ws2['!cols'] = resultAoa[0].map(() => ({ wch: 14 }));
-    XLSX.utils.book_append_sheet(wb, ws2, '结果');
-    xlsxWriteFile(wb, '销售预估_运营在线_' + new Date().toISOString().slice(0, 10) + '.xlsx');
-    Store.addHistory({ user: this.userName, role: 'forecast', action: '导出预测全表', detail: all.length + ' 条' });
-    showToast('已导出 ' + all.length + ' 条', 'success');
+    const aoa = all.map(r => FORECAST_EXPORT_COLS.map(c => getv(r, c.f)));
+    try {
+      const bytes = await fcBuildForecastXlsmBytes(aoa);
+      const fname = '销售预估_运营在线_' + new Date().toISOString().slice(0, 10) + '.xlsm';
+      fcDownloadBytes(bytes, fname, 'application/vnd.ms-excel.sheet.macroEnabled.12');
+      Store.addHistory({ user: this.userName, role: 'forecast', action: '导出预测全表', detail: all.length + ' 条（模板 xlsm，保留宏）' });
+      showToast('已导出 ' + all.length + ' 条（模板 xlsm，启用宏即可生成结果）', 'success');
+    } catch (e) {
+      console.error('[exportAll] 生成 xlsm 模板失败', e);
+      showToast('导出失败：' + ((e && e.message) || '未知错误'), 'error');
+    }
   },
 };
 
