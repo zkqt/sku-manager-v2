@@ -539,6 +539,25 @@ th:hover .col-filter-btn, .col-filter-btn:hover, .col-filter-btn.col-filter-acti
 .fc-detail-item { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; background: var(--bg-subtle, #f1f5f9); border-radius: 6px; }
 .fc-detail-item label { font-size: 11px; color: var(--text-muted); }
 .fc-detail-item span { font-size: 14px; font-weight: 600; word-break: break-all; }
+
+/* ===== v297 Excel 式框选数字求和（预测看板主表 + SKU 弹窗历史）===== */
+.fc-range-cell { cursor: crosshair; }
+.fc-range-sel { background: #cfe0ff !important; outline: 1px solid #3b82f6; outline-offset: -1px; }
+/* 右下角求和浮层：固定在视口右下，样式仿 Excel 状态栏 */
+#fc-range-sumbar {
+  position: fixed; right: 22px; bottom: 22px; z-index: 10000;
+  display: flex; align-items: center; gap: 14px;
+  background: #1e293b; color: #f8fafc; padding: 10px 16px; border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.32); font-size: 13px; pointer-events: none;
+}
+#fc-range-sumbar .fc-sum-item { display: flex; align-items: center; gap: 5px; }
+#fc-range-sumbar .fc-sum-item label { opacity: .72; font-size: 12px; }
+#fc-range-sumbar .fc-sum-item strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+#fc-range-sumbar .fc-sum-count { opacity: .6; border-left: 1px solid rgba(255,255,255,.2); padding-left: 14px; }
+/* 框选时禁止文本选中，避免蓝色高亮干扰 */
+body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
+/* SKU 弹窗历史表格支持框选 */
+.fc-hist-grid { user-select: none; -webkit-user-select: none; }
 /* 计划/运营页表格由内容撑开高度，避免行被拉伸、下方留白 */
 #screen-operation .data-table,
 #screen-plan .data-table { height: fit-content; }

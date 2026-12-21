@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v296';
+const APP_CODE_VERSION = '20261221v297';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -7601,6 +7601,130 @@ Object.assign(PurchaseUI, numericFilterMixin('purchase', PURCHASE_NUM_FILTERS, '
 // ===== 预测工作台 =====
 // v296 列：按用户截图与 xlsm 模板调整——去掉提报月份/2611/2612；预估 2701–2712；
 //     冻结到「预测备注」；覆盖时间节点显示短日期；「全部列」追加 6平台表回灌字段。
+// v297：删除已在弹窗展示的字段列与历史列；平台/渠道/显示名称/大类/销售状态加表头筛选；
+//     Excel 式框选数字求和（主表 + SKU 弹窗历史）。
+
+// 预测看板中可按框选求和的数字字段（预估月 / 发货总量 / 历史月 / 数值型回灌字段）
+const FC_NUM_FIELDS = new Set([
+  'shipTotal', 'overseasTotal', 'inTransit', 'domesticStock', 'availableDays', 'availableDaysTransit',
+  'augTarget', 'waitContainer', 'loading', 'waitShip', 'shipped', 'deliveryQty', 'remainingDelivery',
+  'logisticsPending', 'nextMonthTarget', 'productionCycle', 'moq', 'boxSpec',
+  'cumulativeProfit', 'realProfit', 'forecastProfit', 'domesticOrder', 'afterSalesRate',
+  ...FUTURE_MONTHS.map(m => 'p' + m),
+  ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m),
+]);
+function fcIsNumField(f) { return FC_NUM_FIELDS.has(f); }
+
+// ===== v297 Excel 式框选数字求和 =====
+// 在带 data-fcnum 的单元格上按住鼠标拖出矩形，选中格高亮，右下角实时显示 求和/计数/平均值。
+// 单击（未拖动）不拦截，仍走原单元格编辑；拖动才进入框选模式。
+const FcRangeSum = {
+  container: null, startPt: null, selecting: false, moved: false,
+  sumbar: null, lastRange: null,
+
+  ensureBar() {
+    let bar = document.getElementById('fc-range-sumbar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'fc-range-sumbar';
+      document.body.appendChild(bar);
+    }
+    this.sumbar = bar;
+    return bar;
+  },
+
+  hideBar() {
+    if (this.sumbar) this.sumbar.style.display = 'none';
+  },
+
+  clearSelection() {
+    document.querySelectorAll('.fc-range-sel').forEach(el => el.classList.remove('fc-range-sel'));
+    document.body.classList.remove('fc-range-selecting');
+    this.selecting = false; this.moved = false; this.container = null; this.startPt = null;
+  },
+
+  // 在容器内按矩形坐标选中 data-fcnum 单元格
+  paint(x1, y1, x2, y2) {
+    if (!this.container) return;
+    const left = Math.min(x1, x2), right = Math.max(x1, x2);
+    const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
+    const cells = this.container.querySelectorAll('[data-fcnum]');
+    let sum = 0, count = 0;
+    cells.forEach(cell => {
+      const r = cell.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const inside = cx >= left && cx <= right && cy >= top && cy <= bottom;
+      if (inside) {
+        cell.classList.add('fc-range-sel');
+        const n = parseFloat(String(cell.getAttribute('data-fcnum')).replace(/,/g, ''));
+        if (!isNaN(n)) { sum += n; count++; }
+      } else {
+        cell.classList.remove('fc-range-sel');
+      }
+    });
+    this.lastRange = { sum, count };
+    const bar = this.ensureBar();
+    if (count > 0) {
+      const avg = (sum / count);
+      const fmt = (n) => Number.isInteger(n) ? String(n) : (Math.round(n * 100) / 100).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+      bar.innerHTML = `<div class="fc-sum-item"><label>求和</label><strong>${fmt(sum)}</strong></div>` +
+        `<div class="fc-sum-item"><label>平均值</label><strong>${fmt(avg)}</strong></div>` +
+        `<div class="fc-sum-item fc-sum-count">计数 ${count}</div>`;
+      bar.style.display = 'flex';
+    } else {
+      bar.style.display = 'none';
+    }
+  },
+
+  onDown(e) {
+    // 只响应主键；起点必须是数字单元格
+    if (e.button !== 0) return;
+    const cell = e.target.closest('[data-fcnum]');
+    if (!cell) { this.clearSelection(); this.hideBar(); return; }
+    // 找到承载框选的容器：主表表格 or 弹窗历史网格
+    const scope = cell.closest('.forecast-table') || cell.closest('.fc-hist-grid');
+    if (!scope) return;
+    this.container = scope;
+    this.startPt = { x: e.clientX, y: e.clientY };
+    this.selecting = true; this.moved = false;
+    this.lastRange = null;
+  },
+
+  onMove(e) {
+    if (!this.selecting || !this.startPt) return;
+    const dx = e.clientX - this.startPt.x, dy = e.clientY - this.startPt.y;
+    if (!this.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return; // 阈值：单击不改框选
+    if (!this.moved) { this.moved = true; document.body.classList.add('fc-range-selecting'); }
+    this.paint(this.startPt.x, this.startPt.y, e.clientX, e.clientY);
+  },
+
+  onUp() {
+    if (!this.selecting) return;
+    // 拖动过：抑制本次 click（避免误触发编辑），保留选中与求和浮层
+    if (this.moved) {
+      this.suppressClick = true;
+      setTimeout(() => { this.suppressClick = false; }, 0);
+    } else {
+      this.clearSelection(); this.hideBar();
+    }
+    this.selecting = false;
+  },
+
+  // 供 startEdit 调用：框选拖动后本次点击不算编辑
+  shouldSuppressClick() { return !!this.suppressClick; },
+};
+
+// 全局绑定一次（拖拽框选）
+document.addEventListener('mousedown', (e) => FcRangeSum.onDown(e));
+document.addEventListener('mousemove', (e) => FcRangeSum.onMove(e));
+document.addEventListener('mouseup', () => FcRangeSum.onUp());
+document.addEventListener('click', (e) => {
+  // 点击非数字单元格、非求和浮层时清除框选
+  if (!e.target.closest('[data-fcnum]') && !e.target.closest('#fc-range-sumbar')) {
+    FcRangeSum.clearSelection(); FcRangeSum.hideBar();
+  }
+}, true);
+
 // Excel 日期序列号（如 46568）转短日期 yyyy-mm-dd；已是日期文本则原样返回。
 function fcShortDate(v) {
   if (v === '' || v == null) return v;
@@ -7617,43 +7741,32 @@ function fcShortDate(v) {
 // 预测单元格显示值：覆盖时间节点转短日期
 function fcCellDisplay(f, val) { return f === 'coverNode' ? fcShortDate(val) : val; }
 
+// v297：删除 5 个发货月列（2611/2612/2701/2702/2703-发货，用户已在看板移除）；平台/渠道加入多选筛选。
 const FORECAST_COLS_CORE = [
-  { f: 'platform', l: '平台', freeze: true },
-  { f: 'channel', l: '渠道', freeze: true },
+  { f: 'platform', l: '平台', freeze: true, filter: 'multi', filterKey: 'platform' },
+  { f: 'channel', l: '渠道', freeze: true, filter: 'multi', filterKey: 'channel' },
   { f: 'channelSku', l: '渠道SKU', freeze: true, click: 'sku' },
   { f: 'opManager', l: '运营负责人', freeze: true },
   ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true })),
   { f: 'forecastNote', l: '预测备注', edit: true, freeze: true },
   { f: 'coverNode', l: '覆盖时间节点', edit: true },
   { f: 'shipTotal', l: '发货总量' },
-  ...SHIP_MONTHS.map(m => ({ f: 's' + m, l: m + '-发货', ship: true })),
   { f: 'shipNote', l: '发货备注', edit: true },
 ];
-// 6平台表回灌的补充列（全部列视图）—— v294 严格按用户给的精简字段清单，放到对应列
+// 6平台表回灌的补充列（全部列视图）—— v297 精简：删除已在弹窗展示的字段（FBA/组合/PO/国家/新品标记/
+// 优先级/30d/加权月销/正常月销/接单可取消天数/最新gmw/国内处理）以及历史月份列（历史全放 SKU 弹窗）。
+// 保留显示名称/大类/销售状态供筛选，其余为看板仍需要的库存/交付/利润字段。
 const FORECAST_COLS_ALL = [
   ...FORECAST_COLS_CORE,
-  // 预测主表剩余 4 列（精简视图放进 SKU 弹窗，全部列视图可完整看到主表 30 列）
-  { f: 'isFba', l: '是否FBA' }, { f: 'isCombo', l: '是否组合' },
-  { f: 'isPo', l: '是否PO' }, { f: 'country', l: '国家' },
-  // 以下为 6平台表回灌字段（按用户截图表头顺序）
   { f: 'goodsId', l: '货品ID' },
-  { f: 'displayName', l: '显示名称' },
-  { f: 'bigCategory', l: '大类' },
-  { f: 'isNewProduct', l: '新品标记' },
-  { f: 'salesStatus', l: '销售状态' },
+  { f: 'displayName', l: '显示名称', filter: 'multi', filterKey: 'name' },
+  { f: 'bigCategory', l: '大类', filter: 'multi', filterKey: 'big-category' },
+  { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status' },
   { f: 'isBiasWarehouse', l: '是否偏仓' },
-  { f: 'priority', l: '优先级' },
   { f: 'priorityBuyer', l: '采购员' },
   { f: 'planManager', l: '计划负责人' },
-  { f: 'cancelDays', l: '接单/计划后可取消天数(天)' },
-  { f: 'sales30d', l: '30d(T-2)' },
-  { f: 'weightedSales', l: '加权月销(T-2)' },
-  { f: 'monthlySales', l: '正常库存月销(T)' },
-  ...HIST2_MONTHS.map(m => ({ f: 'h' + m, l: '2025-' + parseInt(m.slice(2), 10), hist: true })),
-  ...HIST_MONTHS.filter(m => !MAIN_HIST_MONTHS.includes(m)).map(m => ({ f: 'h' + m, l: '2026-' + parseInt(m.slice(2), 10), hist: true })),
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
   { f: 'inTransit', l: '在途(T-2)' },
-  { f: 'domesticProcess', l: '国内处理(T-2)' },
   { f: 'domesticStock', l: '国内实仓库存(T)' },
   { f: 'availableDays', l: '在库可售天数' },
   { f: 'availableDaysTransit', l: '在库+在途可售天数' },
@@ -7672,7 +7785,6 @@ const FORECAST_COLS_ALL = [
   { f: 'cumulativeProfit', l: '累计利润率' },
   { f: 'realProfit', l: '实时利润率' },
   { f: 'forecastProfit', l: '预估利润率' },
-  { f: 'latestGmw', l: '最新gmw(T)' },
   { f: 'domesticOrder', l: '未收订单(T)' },
   { f: 'approvalNote', l: '年底备货备注' },
   { f: 'afterSalesRate', l: '售后率' },
@@ -7717,6 +7829,8 @@ const ForecastUI = {
     const q = this.skuSearch.trim();
     if (q) data = data.filter(r => normalizeText(r.channelSku).includes(normalizeText(q)));
     if (this.skuBatchSet && this.skuBatchSet.size) data = data.filter(r => this.skuBatchSet.has(normalizeText(r.channelSku)));
+    // v297：表头多选筛选（平台/渠道/显示名称/大类/销售状态）——与运营看板同款
+    if (typeof this.applyMultiFilters === 'function') data = this.applyMultiFilters(data);
     return data;
   },
 
@@ -7757,7 +7871,9 @@ const ForecastUI = {
     cols.forEach((c, i) => {
       const fs = c.freeze ? `class="frozen${i === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[i] || 0}px;z-index:${i === 0 ? 12 : 11};min-width:${c.edit ? 74 : 90}px"` : '';
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
-      html += `<th ${fs} title="${escapeHtml(c.l)}"><span class="${cls}">${escapeHtml(c.l)}</span></th>`;
+      const filterBtn = (c.filter === 'multi' && c.filterKey)
+        ? `<button type="button" class="col-filter-btn" title="多选筛选" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
+      html += `<th ${fs} title="${escapeHtml(c.l)}"><div class="th-with-filter"><span class="${cls}">${escapeHtml(c.l)}</span>${filterBtn}</div></th>`;
     });
     html += '</tr></thead><tbody>';
 
@@ -7770,14 +7886,17 @@ const ForecastUI = {
       cols.forEach((c, ci) => {
         const val = fcCellDisplay(c.f, row[c.f] ?? '');
         const fs = c.freeze ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8}"` : '';
+        // v297：数字单元格标记 data-fcnum，供 Excel 式框选求和；coverNode 是短日期，排除
+        const numAttr = fcIsNumField(c.f) && val !== '' && val != null && !isNaN(parseFloat(String(val)))
+          ? ` data-fcnum="${escapeHtml(String(val))}" class="fc-range-cell"` : '';
         if (c.click === 'sku') {
-          html += `<td ${fs}><span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看 FBA/组合/PO/国家/等级30D/公司级别销量 + 2501-2512 历史">${escapeHtml(val) || '-'}</span></td>`;
+          html += `<td ${fs}><span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
         } else if (c.edit) {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
           const cellCls = edited ? 'editable fc-edited' : 'editable';
-          html += `<td ${fs}><span class="${cellCls}" onclick="ForecastUI.startEdit(${ri}, '${c.f}', this)" title="点击编辑（自动保存云端）">${escapeHtml(val) || '<span style="color:#bbb">—</span>'}</span></td>`;
+          html += `<td ${fs}${numAttr}><span class="${cellCls}" onclick="ForecastUI.startEdit(${ri}, '${c.f}', this)" title="点击编辑（自动保存云端）">${escapeHtml(val) || '<span style="color:#bbb">—</span>'}</span></td>`;
         } else {
-          html += `<td ${fs} title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
+          html += `<td ${fs}${numAttr} title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
         }
       });
       html += '</tr>';
@@ -7807,6 +7926,7 @@ const ForecastUI = {
   // ---- 在线编辑：点击单元格改值，失焦即保存并推云端 ----
   startEdit(rowIdx, field, cell) {
     if (this.editing) return;
+    if (typeof FcRangeSum !== 'undefined' && FcRangeSum.shouldSuppressClick()) return; // v297：框选拖动不触发编辑
     const pageData = getPageData(this.filteredData, this.currentPage);
     const row = pageData[rowIdx];
     if (!row) return;
@@ -7862,8 +7982,12 @@ const ForecastUI = {
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
     const sixHtml = attrs.map(([l, v]) => `<div class="fc-detail-item"><label>${l}</label><span>${fieldVal(v)}</span></div>`).join('');
-    const histHtml = `<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;font-size:13px">` +
-      hist.map(([m, v]) => `<div class="fc-detail-item"><label>${m}</label><span>${fieldVal(v)}</span></div>`).join('') + '</div>';
+    // v297：历史格加 data-fcnum，容器加 fc-hist-grid，支持框选求和
+    const histHtml = `<div class="fc-hist-grid" style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;font-size:13px">` +
+      hist.map(([m, v]) => {
+        const num = (v !== '' && v != null && !isNaN(parseFloat(String(v)))) ? ` data-fcnum="${escapeHtml(String(v))}"` : '';
+        return `<div class="fc-detail-item"><label>${m}</label><span${num}>${fieldVal(v)}</span></div>`;
+      }).join('') + '</div>';
     const body = `
       <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
         <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
@@ -7873,7 +7997,7 @@ const ForecastUI = {
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px">${sixHtml}</div>
       <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12</h4>
       ${histHtml}
-      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">是否FBA/组合/PO/国家来自「预测主表」；等级=优先级、30D=30d(T-2)、公司级别销量=加权月销(T-2)×0.6+正常库存月销(T)×0.4，其余属性与 2025/2026 历史销量来自「6平台表」。历史数据不占主表列宽，在此查看。</p>`;
+      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销(T-2)×0.6+正常库存月销(T)×0.4，历史数据不占主表列宽，在此查看。</p>`;
     Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
   },
 
@@ -7943,6 +8067,25 @@ const ForecastUI = {
     showToast('已导出 ' + all.length + ' 条', 'success');
   },
 };
+
+// v297：预测看板表头多选筛选（平台/渠道/显示名称/大类/销售状态）——复用运营看板同款 mixin
+const FORECAST_MULTI_FILTERS = [
+  { col: 'platform', prop: 'platformFilter', field: 'platform', label: '平台' },
+  { col: 'channel', prop: 'channelFilter', field: 'channel', label: '渠道' },
+  { col: 'name', prop: 'nameFilter', field: 'displayName', label: '显示名称' },
+  { col: 'big-category', prop: 'bigCategoryFilter', field: 'bigCategory', label: '大类' },
+  { col: 'status', prop: 'statusFilter', field: 'salesStatus', label: '销售状态' },
+];
+// idPrefix 传 'ForecastUI'：mixin 内部据此拼全局对象名（面板 onclick 用 ForecastUI.clearMultiFilter），
+// 拼面板 id 与 data-header-filter 前缀也统一为 ForecastUI-xxx，与表头渲染保持一致。
+Object.assign(ForecastUI, headerMultiSelectMixin('ForecastUI', FORECAST_MULTI_FILTERS, 'renderTable'));
+// 预测看板数据源是 buildForecastRows()，且非管理员只看自己名下——不能用默认的 Merger.getMergedData()
+ForecastUI._hmGetSourceData = function () {
+  let data = buildForecastRows();
+  if (!this.isAdmin && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
+  return data;
+};
+// 预测看板 srcdata 的 displayName 已在 buildForecastRows 投影好，无需 getDeliveryBasedData 兜底（mixin 内 try/catch 会回退到 data）
 
 // UI 对象注册表：const 声明的对象不会挂到 window 上，故用注册表让 openHeaderFilter / 内联 onclick 能按名字取到
 const UI_REGISTRY = { PlanUI, OperationUI, PurchaseUI, AdminUI, ForecastUI };
@@ -8033,11 +8176,14 @@ function clearAllFilterDomInputs() {
   ];
   textIds.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
   // 批量 SKU 检索集复位
-  [PlanUI, OperationUI, PurchaseUI].forEach(ui => { if (typeof ui !== 'undefined' && ui) ui.skuBatchSet = new Set(); });
-  // 多选筛选复位，避免切换账号后沿用上一个账号的选中
-  [PlanUI, OperationUI, PurchaseUI].forEach(ui => {
+  [PlanUI, OperationUI, PurchaseUI, ForecastUI].forEach(ui => { if (typeof ui !== 'undefined' && ui) ui.skuBatchSet = new Set(); });
+  // 多选筛选复位，避免切换账号后沿用上一个账号的选中（v297：含预测看板）
+  [PlanUI, OperationUI, PurchaseUI, ForecastUI].forEach(ui => {
     if (ui && ui.clearAllMultiFilters) ui.clearAllMultiFilters();
   });
+  // 预测看板 SKU 搜索框复位
+  const fcSearch = document.getElementById('forecast-search-sku');
+  if (fcSearch) fcSearch.value = '';
   // 数值筛选面板：关闭、清空输入、op 复位为 all
   document.querySelectorAll('.excel-filter-panel').forEach(p => p.style.display = 'none');
   ['purchase', 'plan', 'op'].forEach(prefix => {
