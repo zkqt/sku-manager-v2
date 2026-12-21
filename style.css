@@ -543,6 +543,8 @@ th:hover .col-filter-btn, .col-filter-btn:hover, .col-filter-btn.col-filter-acti
 /* ===== v297 Excel 式框选数字求和（预测看板主表 + SKU 弹窗历史）===== */
 .fc-range-cell { cursor: crosshair; }
 .fc-range-sel { background: #cfe0ff !important; outline: 1px solid #3b82f6; outline-offset: -1px; }
+/* v304：SKU 弹窗历史网格按月份连续区间选中的卡片（整卡淡蓝，含无数据的月份） */
+.fc-hist-grid .fc-detail-item.fc-range-in { background: #e4edff; box-shadow: inset 0 0 0 1px #93c5fd; }
 /* 右下角求和浮层：固定在视口右下，样式仿 Excel 状态栏 */
 #fc-range-sumbar {
   position: fixed; right: 22px; bottom: 22px; z-index: 10000;

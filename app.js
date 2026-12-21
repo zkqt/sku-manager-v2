@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v303';
+const APP_CODE_VERSION = '20261221v304';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -7639,28 +7639,60 @@ const FcRangeSum = {
 
   clearSelection() {
     document.querySelectorAll('.fc-range-sel').forEach(el => el.classList.remove('fc-range-sel'));
+    document.querySelectorAll('.fc-range-in').forEach(el => el.classList.remove('fc-range-in'));
     document.body.classList.remove('fc-range-selecting');
-    this.selecting = false; this.moved = false; this.container = null; this.startPt = null;
+    this.selecting = false; this.moved = false; this.container = null; this.startPt = null; this.startIdx = null;
   },
 
-  // 在容器内按矩形坐标选中 data-fcnum 单元格
+  // 在容器内框选 data-fcnum 单元格：预测主表按矩形，SKU 弹窗历史网格按月份连续区间
   paint(x1, y1, x2, y2) {
     if (!this.container) return;
+    if (this.container.classList.contains('fc-hist-grid')) { this.paintHistRange(x2, y2); return; }
     const left = Math.min(x1, x2), right = Math.max(x1, x2);
     const top = Math.min(y1, y2), bottom = Math.max(y1, y2);
-    const cells = this.container.querySelectorAll('[data-fcnum]');
-    let sum = 0, count = 0;
-    cells.forEach(cell => {
+    const picked = [];
+    this.container.querySelectorAll('[data-fcnum]').forEach(cell => {
       const r = cell.getBoundingClientRect();
       // v298：矩形相交即选中（不再要求中心点落入）——弹窗格子小、拖选更灵敏
-      const inside = r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom;
-      if (inside) {
-        cell.classList.add('fc-range-sel');
-        const n = parseFloat(String(cell.getAttribute('data-fcnum')).replace(/,/g, ''));
-        if (!isNaN(n)) { sum += n; count++; }
-      } else {
-        cell.classList.remove('fc-range-sel');
-      }
+      if (r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom) picked.push(cell);
+    });
+    this.applyPicked(picked);
+  },
+
+  // v304：SKU 弹窗历史销量 24 个月按 6 列折行排列，按「行优先连续区间」选——从起点格按月份顺序连续选到终点格
+  // （例：2601 → 2607 = 2601~2607 共 7 个月；不再按矩形把两整行 12 格都选上）
+  paintHistRange(x, y) {
+    const items = Array.from(this.container.querySelectorAll('.fc-detail-item'));
+    if (!items.length) return;
+    // 鼠标所在（或离鼠标最近）的格子 = 终点
+    let endIdx = -1, best = Infinity;
+    items.forEach((it, i) => {
+      const r = it.getBoundingClientRect();
+      const dx = x < r.left ? r.left - x : (x > r.right ? x - r.right : 0);
+      const dy = y < r.top ? r.top - y : (y > r.bottom ? y - r.bottom : 0);
+      const d = dx * dx + dy * dy;
+      if (d < best) { best = d; endIdx = i; }
+    });
+    if (endIdx < 0) return;
+    const startIdx = (this.startIdx != null) ? this.startIdx : endIdx;
+    const a = Math.min(startIdx, endIdx), b = Math.max(startIdx, endIdx);
+    items.forEach((it, i) => it.classList.toggle('fc-range-in', i >= a && i <= b));
+    const picked = [];
+    for (let i = a; i <= b; i++) { const s = items[i].querySelector('[data-fcnum]'); if (s) picked.push(s); }
+    this.applyPicked(picked);
+  },
+
+  // 统一处理选中高亮 + 右下角求和浮层
+  applyPicked(picked) {
+    const inSel = new Set(picked);
+    if (this.container) this.container.querySelectorAll('[data-fcnum]').forEach(cell => {
+      if (inSel.has(cell)) cell.classList.add('fc-range-sel');
+      else cell.classList.remove('fc-range-sel');
+    });
+    let sum = 0, count = 0;
+    picked.forEach(cell => {
+      const n = parseFloat(String(cell.getAttribute('data-fcnum')).replace(/,/g, ''));
+      if (!isNaN(n)) { sum += n; count++; }
     });
     this.lastRange = { sum, count };
     const bar = this.ensureBar();
@@ -7689,6 +7721,13 @@ const FcRangeSum = {
     this.startPt = { x: e.clientX, y: e.clientY };
     this.selecting = true; this.moved = false;
     this.lastRange = null;
+    // v304：历史网格记录起点格子序号（连续区间选择用）
+    this.startIdx = null;
+    if (scope.classList.contains('fc-hist-grid')) {
+      const items = Array.from(scope.querySelectorAll('.fc-detail-item'));
+      const it = cell.closest('.fc-detail-item');
+      this.startIdx = it ? items.indexOf(it) : null;
+    }
   },
 
   onMove(e) {
@@ -7702,9 +7741,12 @@ const FcRangeSum = {
   onUp() {
     if (!this.selecting) return;
     // 拖动过：抑制本次 click（避免误触发编辑），保留选中与求和浮层
+    // v304：suppress 窗口延长到 350ms —— 松手后浏览器紧跟派发的 click 常在 setTimeout(0) 之后才到，
+    //       之前会被全局 click 监听当成"点了空白"而清掉选区/浮层（跨格拖选一松手就没了）
     if (this.moved) {
       this.suppressClick = true;
-      setTimeout(() => { this.suppressClick = false; }, 0);
+      clearTimeout(this._supTimer);
+      this._supTimer = setTimeout(() => { this.suppressClick = false; }, 350);
     } else {
       this.clearSelection(); this.hideBar();
     }
@@ -7720,6 +7762,8 @@ document.addEventListener('mousedown', (e) => FcRangeSum.onDown(e));
 document.addEventListener('mousemove', (e) => FcRangeSum.onMove(e));
 document.addEventListener('mouseup', () => FcRangeSum.onUp());
 document.addEventListener('click', (e) => {
+  // v304：拖选松手带出的那次 click 不清选区/求和浮层
+  if (FcRangeSum.suppressClick) return;
   // 点击非数字单元格、非求和浮层时清除框选
   if (!e.target.closest('[data-fcnum]') && !e.target.closest('#fc-range-sumbar')) {
     FcRangeSum.clearSelection(); FcRangeSum.hideBar();
@@ -8114,8 +8158,8 @@ const ForecastUI = {
     }
 
     let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
-    // v302：操作列冻结在最左
-    html += '<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:86px;z-index:12">操作</th>';
+    // v302：操作列冻结在最左；v304：冻结表头 z-index 必须高于普通表头（10），否则横向滚动时滚动的普通 th 会盖住冻结列名
+    html += '<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:86px;z-index:13">操作</th>';
     cols.forEach((c) => {
       const clsList = [];
       if (isFrozen(c)) clsList.push('frozen');
@@ -8123,7 +8167,7 @@ const ForecastUI = {
       if (c.groupCollapsed) clsList.push('fc-group-head');
       if (c.group === 'ship' && c.f === 'waitContainer') clsList.push('fc-group-start');
       const st = [`min-width:${c.groupCollapsed ? 104 : (c.edit ? 74 : 90)}px`];
-      if (isFrozen(c)) st.push('z-index:10');
+      if (isFrozen(c)) st.push('z-index:11'); // v304：高于普通表头（z-index:10），滚动时冻结列名不被盖
       const attr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''} style="${st.join(';')}"`;
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
       const filterBtn = (c.filter === 'multi' && c.filterKey)
