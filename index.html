@@ -9,7 +9,7 @@
   <title>供应链协同管理系统</title>
   <!-- v291 提速：静态资源改从 jsDelivr 国内节点加载（实测比 GitHub Pages 直连快 20 倍），失败自动回退本站。 -->
   <script>
-    window.__CDN_BASE = 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@49a63fe/';
+    window.__CDN_BASE = 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@c2e2768/';
     // 生成 <script>/<link>：优先 jsDelivr，onerror 回退到本站 GitHub Pages
     window.__cdnScript = function(file, version){
       var s = document.createElement('script');
@@ -24,12 +24,12 @@
   </script>
   <!-- v292 并行预取：下面串行加载器按依赖顺序执行(保证 CONFIG/APP_SUPABASE 就绪)，但下载提前并行开始，省掉 208KB supabase 阻塞 app.js 的串行等待 -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@49a63fe/supabase.min.js?v=20261221v307">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@49a63fe/lz-string.min.js?v=20261221v307">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@49a63fe/config.js?v=20261221v307">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@49a63fe/sync_config.js?v=20261221v307">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@49a63fe/app.js?v=20261221v307">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@49a63fe/style.css?v=20261221v307"
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@c2e2768/supabase.min.js?v=20261221v307">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@c2e2768/lz-string.min.js?v=20261221v307">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@c2e2768/config.js?v=20261221v307">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@c2e2768/sync_config.js?v=20261221v307">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@c2e2768/app.js?v=20261221v307">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@c2e2768/style.css?v=20261221v307"
         onerror="this.onerror=null;this.href='style.css?v=20261221v307'">
   <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
        提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
