@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v298';
+const APP_CODE_VERSION = '20261221v299';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -7791,7 +7791,7 @@ const FORECAST_COLS_CORE = [
   { f: 'channelSku', l: '渠道SKU', freeze: true, click: 'sku' },
   { f: 'opManager', l: '运营负责人', freeze: true },
   ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true })),
-  { f: 'forecastNote', l: '预测备注', edit: true, freeze: true },
+  { f: 'forecastNote', l: '预测备注', edit: true },
   { f: 'coverNode', l: '覆盖时间节点', edit: true },
   { f: 'shipTotal', l: '发货总量', edit: true },
   { f: 'shipNote', l: '发货备注', edit: true },
@@ -7912,8 +7912,8 @@ const ForecastUI = {
     this.currentPage = Math.min(this.currentPage, Math.max(0, Math.ceil(data.length / PAGE_SIZE) - 1));
     const pageData = getPageData(data, this.currentPage);
     const cols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
-    // v298：全部列视图冻结整个 CORE 区段（平台…发货备注），横向滚动时核心预测列固定可见
-    const frozenCount = this.viewMode === 'all' ? FORECAST_COLS_CORE.length : cols.filter(c => c.freeze).length;
+    // v299：全部列视图冻结到月份列结束（平台…2701-2712）；末尾 4 列（预测备注/覆盖至节点/发货总量/发货备注）不冻结，随横向滚动
+    const frozenCount = this.viewMode === 'all' ? FORECAST_COLS_CORE.length - 4 : cols.filter(c => c.freeze).length;
     const isFrozen = (i) => i < frozenCount;
 
     // 模式按钮状态
