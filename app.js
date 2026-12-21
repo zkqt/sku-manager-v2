@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v300';
+const APP_CODE_VERSION = '20261221v301';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -7832,6 +7832,67 @@ function fcCellDisplay(f, val) {
   return val;
 }
 
+// ===== v301 预测工具：品类系数 + 逐月递推 =====
+// 来源：桌面「品类系数.xlsx」/ sheet「各品类系数」。左侧渠道1 区块（H列大类 + K:W 系数），右侧渠道234 区块（X列大类 + AA:AM 系数）。
+// 数组顺序 = FC_PRED_MONTHS ['2612', 2701..2712]（13 个月），对应 Excel K→W 与 AA→AM。
+const FC_PRED_MONTHS = ['2612', ...FUTURE_MONTHS];
+const FC_COEF_CH1 = {
+  '车厢盖': [0.99, 0.84, 1.11, 1.24, 0.97, 1.00, 0.97, 0.98, 0.95, 0.98, 1.06, 1.06, 0.99],
+  '保险杠': [0.95, 0.87, 1.12, 1.34, 1.00, 0.95, 0.89, 1.02, 1.00, 0.90, 1.00, 1.05, 0.95],
+  '大灯':   [0.99, 1.01, 1.07, 1.19, 0.95, 0.96, 0.91, 1.05, 1.05, 1.01, 1.09, 1.05, 0.99],
+  '鼓风机': [1.10, 1.10, 0.82, 1.06, 1.02, 1.23, 1.19, 0.95, 0.95, 0.97, 1.07, 0.95, 1.10],
+  '后视镜': [1.03, 1.04, 1.06, 1.17, 0.93, 1.00, 0.96, 1.00, 1.08, 0.97, 1.08, 0.96, 1.03],
+  '减震器': [0.91, 1.10, 1.18, 1.30, 0.90, 0.90, 0.98, 1.02, 1.08, 1.00, 1.10, 0.93, 0.91],
+  '空流传感': [0.96, 1.10, 0.99, 1.13, 0.87, 1.00, 1.00, 0.98, 1.08, 0.90, 1.05, 0.96, 0.96],
+  '控制臂': [0.90, 1.06, 1.00, 1.20, 0.95, 1.00, 1.08, 1.05, 1.05, 0.98, 1.02, 0.84, 0.90],
+  '轮毂单元': [0.90, 1.10, 1.15, 1.35, 0.87, 1.05, 1.00, 1.03, 1.05, 0.98, 1.04, 0.88, 0.90],
+  '散热器': [0.90, 1.00, 1.15, 1.30, 1.00, 1.02, 1.20, 1.11, 1.00, 0.90, 0.95, 0.95, 0.90],
+  '尾灯':   [0.95, 1.14, 1.18, 1.10, 0.90, 0.99, 0.93, 1.08, 1.00, 0.97, 1.00, 0.95, 0.95],
+  '行李架': [1.10, 0.84, 1.03, 1.30, 1.08, 1.21, 1.03, 0.96, 0.81, 0.79, 0.97, 1.06, 1.10],
+  '氧传感': [0.89, 1.04, 1.10, 1.18, 0.89, 0.98, 0.80, 1.01, 1.20, 0.98, 0.90, 0.90, 0.89],
+  '其他':   [0.93, 1.14, 1.07, 1.22, 0.93, 0.95, 0.93, 0.95, 1.00, 0.95, 0.98, 0.93, 0.93],
+  '半轴':   [0.88, 1.10, 1.20, 1.30, 0.90, 0.90, 0.82, 1.09, 1.07, 1.01, 1.16, 0.86, 0.85],
+};
+const FC_COEF_CH234 = {
+  'EG阀':     [0.90, 1.10, 1.20, 1.20, 0.90, 1.05, 0.95, 1.00, 1.00, 0.90, 1.10, 0.90, 0.90],
+  '半轴':     [0.80, 1.20, 1.20, 1.50, 0.90, 1.00, 0.90, 1.00, 1.10, 1.00, 1.00, 0.95, 0.80],
+  '保险杠':   [0.90, 0.90, 1.30, 1.20, 1.00, 1.00, 1.05, 0.90, 1.00, 1.00, 1.10, 1.10, 0.90],
+  '玻璃升降器': [0.90, 1.10, 1.15, 1.20, 1.00, 0.95, 1.00, 1.10, 1.05, 1.05, 1.05, 0.95, 0.90],
+  '车厢盖':   [0.90, 0.90, 1.15, 1.30, 1.00, 1.00, 1.10, 0.95, 1.00, 1.00, 1.15, 1.20, 0.90],
+  '传感器':   [0.85, 1.20, 1.05, 1.40, 0.95, 0.90, 0.90, 0.95, 1.00, 0.95, 1.10, 1.10, 0.85],
+  '点火线圈': [0.90, 1.10, 1.30, 1.15, 0.80, 1.00, 1.00, 1.00, 1.10, 1.05, 1.15, 1.05, 0.90],
+  '分电器':   [0.95, 1.20, 1.10, 1.20, 1.00, 0.95, 1.10, 1.00, 0.95, 1.00, 0.95, 1.00, 0.95],
+  '后视镜':   [1.10, 1.00, 1.10, 1.25, 0.90, 1.00, 1.00, 0.95, 1.15, 1.00, 1.20, 1.10, 1.10],
+  '减震器':   [0.80, 1.00, 1.20, 1.40, 0.95, 0.95, 1.00, 1.05, 1.15, 1.00, 1.10, 1.00, 0.80],
+  '卡钳':     [0.80, 1.20, 1.10, 1.40, 1.10, 0.98, 1.00, 0.90, 1.10, 1.10, 0.80, 1.00, 0.80],
+  '控制臂':   [0.80, 1.10, 1.54, 1.50, 0.95, 0.95, 1.07, 1.00, 1.30, 1.10, 1.20, 1.10, 0.80],
+  '轮毂垫片': [0.95, 1.00, 1.10, 1.30, 0.90, 1.15, 1.05, 1.15, 0.95, 1.10, 1.00, 1.00, 0.95],
+  '大灯':     [0.95, 0.80, 1.25, 1.50, 0.95, 0.95, 1.05, 1.00, 1.05, 1.00, 1.05, 1.45, 0.95],
+  '手动工具': [1.10, 0.95, 1.10, 1.30, 1.00, 0.90, 1.00, 1.00, 0.90, 1.00, 1.00, 0.95, 1.10],
+  '散热器':   [0.80, 1.00, 1.10, 1.10, 1.00, 0.95, 1.10, 1.20, 1.05, 1.10, 1.50, 0.90, 0.80],
+  '转向器':   [0.95, 1.20, 1.10, 1.30, 1.10, 1.00, 0.90, 1.00, 1.40, 0.90, 1.00, 1.20, 0.95],
+  '其他':     [1.00, 0.90, 1.20, 1.30, 0.90, 1.00, 0.95, 1.00, 0.95, 0.90, 1.05, 1.10, 1.00],
+};
+// 按渠道取系数表：渠道1 → FC_COEF_CH1；渠道2/3/4（非渠道1）→ FC_COEF_CH234。
+// 大类在对应区块找不到时按该区块的「其他」行系数（用户规则 v301）。
+function fcPredictCoef(row) {
+  const isCh1 = cleanChannelName(row.channel || '') === '渠道1';
+  const table = isCh1 ? FC_COEF_CH1 : FC_COEF_CH234;
+  const cat = String(row.bigCategory || '').trim();
+  const ncat = normalizeText(cat);
+  let key = null;
+  if (ncat) { for (const k in table) { if (normalizeText(k) === ncat) { key = k; break; } } }
+  return { isCh1, group: isCh1 ? '渠道1' : '渠道234', cat, usedKey: key || '其他', fallback: !key, coefs: table[key || '其他'] || null };
+}
+// 默认预测序列：2612 = ROUND(2611历史销量 × 2612系数, 0)；之后每月 = ROUND(上月值 × 当月系数, 0)
+function fcPredictDefaults(row, coefInfo) {
+  const base = parseFloat(String(row.h2611 ?? '').replace(/,/g, ''));
+  if (isNaN(base) || !coefInfo.coefs) return FC_PRED_MONTHS.map(() => '');
+  const vals = []; let prev = base;
+  coefInfo.coefs.forEach(k => { const v = Math.round(prev * k); vals.push(String(v)); prev = v; });
+  return vals;
+}
+
 // v297：删除 5 个发货月列（2611/2612/2701/2702/2703-发货，用户已在看板移除）；平台/渠道加入多选筛选。
 const FORECAST_COLS_CORE = [
   { f: 'platform', l: '平台', freeze: true, filter: 'multi', filterKey: 'platform' },
@@ -7852,8 +7913,8 @@ const FORECAST_COLS_ALL = [
   { f: 'goodsId', l: '货品ID', filter: 'multi', filterKey: 'goods-id' },
   { f: 'displayName', l: '品类', filter: 'multi', filterKey: 'name' },
   { f: 'bigCategory', l: '大类', filter: 'multi', filterKey: 'big-category' },
-  { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status' },
-  { f: 'priorityBuyer', l: '采购员' },
+  { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status', compact: true },
+  { f: 'priorityBuyer', l: '采购员', compact: true },
   { f: 'planManager', l: '计划负责人' },
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
   { f: 'inTransit', l: '在途(T-2)' },
@@ -7985,7 +8046,10 @@ const ForecastUI = {
     let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
     html += '<th style="min-width:80px">操作</th>';
     cols.forEach((c, i) => {
-      const fs = isFrozen(i) ? `class="frozen${i === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[i] || 0}px;z-index:${i === 0 ? 12 : 11};min-width:${c.edit ? 74 : 90}px"` : '';
+      const comp = c.compact ? ' fc-compact' : '';
+      const fs = isFrozen(i)
+        ? `class="frozen${i === 0 ? ' frozen-corner' : ''}${comp}" style="left:${freezeOffsets[i] || 0}px;z-index:${i === 0 ? 12 : 11};min-width:${c.edit ? 74 : 90}px"`
+        : (comp ? `class="${comp.trim()}"` : '');
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
       const filterBtn = (c.filter === 'multi' && c.filterKey)
         ? `<button type="button" class="col-filter-btn" title="多选筛选" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
@@ -8001,7 +8065,10 @@ const ForecastUI = {
       html += `<td style="white-space:nowrap"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
       cols.forEach((c, ci) => {
         const val = fcCellDisplay(c.f, row[c.f] ?? '');
-        const fs = isFrozen(ci) ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8};min-width:${c.edit ? 74 : 90}px"` : '';
+        const comp = c.compact ? ' fc-compact' : '';
+        const fs = isFrozen(ci)
+          ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}${comp}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8};min-width:${c.edit ? 74 : 90}px"`
+          : (comp ? `class="${comp.trim()}"` : '');
         // v298：框选求和用原始值（百分比字段显示值已带 %，不能用显示值求和）
         const rawVal = row[c.f] ?? '';
         const numAttr = fcIsNumField(c.f) && rawVal !== '' && rawVal != null && !isNaN(parseFloat(String(rawVal)))
@@ -8122,31 +8189,91 @@ const ForecastUI = {
     Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
   },
 
-  // ---- 行内预测工具：弹窗带入当前行上下文，算法待外部表到位后填 ----
+  // ---- 行内预测工具：按品类系数逐月递推，运营可改默认值、自动跳数值，并一键填入在线表 2701–2712 ----
   openPredictTool(key) {
     const row = buildForecastRows().find(r => forecastKey(r) === key) || (this.filteredData || []).find(r => r._key === key);
     if (!row) return;
-    const hist = HIST_MONTHS.map(m => `${m}: ${row['h' + m] ?? '-'}`).join('　');
+    const coef = fcPredictCoef(row);
+    this._predict = { key, row, coef, values: fcPredictDefaults(row, coef) };
+    this.renderPredictModal();
+  },
+
+  renderPredictModal() {
+    const s = this._predict;
+    if (!s) return;
+    const { row, coef } = s;
+    const cells = FC_PRED_MONTHS.map((m, i) => `
+      <div class="fc-predict-cell">
+        <div class="fc-predict-month">${m}</div>
+        <input id="fc-predict-val-${i}" class="fc-predict-input" type="number" step="1" inputmode="numeric" value="${escapeHtml(s.values[i] ?? '')}" oninput="ForecastUI.onPredictInput(${i}, this.value)" autocomplete="off">
+        <div class="fc-predict-coef" title="当月系数">×${coef.coefs ? coef.coefs[i] : '-'}</div>
+      </div>`).join('');
+    const warn = coef.fallback
+      ? `<span class="fc-predict-warn">大类「${escapeHtml(coef.cat || '空')}」在 ${coef.group} 区没有，按「其他」系数</span>`
+      : `取系数：${coef.group} · ${escapeHtml(coef.usedKey)}`;
     const body = `
-      <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
-        <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
-        <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} · ${escapeHtml(row.opManager || '')} · ${escapeHtml(row.bigCategory || '')}</span>
+      <div class="fc-predict-head">
+        <strong>${escapeHtml(row.channelSku || '-')}</strong>
+        <span>${escapeHtml(row.channel || '-')} · 大类 ${escapeHtml(row.bigCategory || '-')} · 2611 历史销量 ${escapeHtml(row.h2611 ?? '-')}</span>
       </div>
-      <h4 style="margin:0 0 8px;font-size:14px">带入的上下文</h4>
-      <div style="font-size:13px;line-height:1.9;margin-bottom:14px">
-        <div><strong>渠道：</strong>${escapeHtml(row.channel || '-')}</div>
-        <div><strong>大类：</strong>${escapeHtml(row.bigCategory || '-')}</div>
-        <div><strong>历史消耗 2601–2612：</strong></div>
-        <div style="color:var(--text-muted);font-size:12px;margin-top:4px">${escapeHtml(hist)}</div>
-      </div>
-      <div class="empty-placeholder" style="padding:24px;text-align:center;color:var(--text-muted);border:1px dashed var(--border);border-radius:8px">
-        <div style="font-size:28px;margin-bottom:8px">🧮</div>
-        <div style="font-size:13px">预测算法待配置：接入计算逻辑后，将把结果回填到本行 2701–2712（历史消耗 2601–2612 与类别均来自「6平台表」）。</div>
-      </div>
-      <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:10px">
+      <div class="fc-predict-meta">${warn}</div>
+      <div class="fc-predict-scroll"><div class="fc-predict-grid">${cells}</div></div>
+      <p class="fc-predict-note">默认值：2612 = ROUND(2611 历史销量 × 当月系数, 0)，之后每月 = ROUND(上月值 × 当月系数, 0)。运营可改任意月份数值，后面的月份会自动按公式重算；确认后点「填入在线表」写回本行 2701–2712（自动保存云端）。</p>
+      <div class="fc-predict-actions">
+        <button class="btn-sm" onclick="ForecastUI.resetPredictDefaults()">恢复默认</button>
         <button class="btn-sm" onclick="Modal.close()">关闭</button>
+        <button class="btn-primary btn-sm" onclick="ForecastUI.applyPredictToRow()">✓ 填入在线表 2701–2712</button>
       </div>`;
     Modal.show('🔮 预测工具 · ' + (row.channelSku || ''), body);
+  },
+
+  // 运营改某一月 → 按公式把后面月份依次重算（2612→2701→…→2712）
+  onPredictInput(idx, raw) {
+    const s = this._predict;
+    if (!s) return;
+    s.values[idx] = raw;
+    const n = parseFloat(String(raw).replace(/,/g, ''));
+    if (isNaN(n) || !s.coef.coefs) return;
+    let prev = n;
+    for (let j = idx + 1; j < FC_PRED_MONTHS.length; j++) {
+      const v = Math.round(prev * s.coef.coefs[j]);
+      s.values[j] = String(v);
+      prev = v;
+      const el = document.getElementById('fc-predict-val-' + j);
+      if (el) el.value = String(v);
+    }
+  },
+
+  resetPredictDefaults() {
+    const s = this._predict;
+    if (!s) return;
+    s.values = fcPredictDefaults(s.row, s.coef);
+    this.renderPredictModal();
+  },
+
+  // 一键把工具里的 2701–2712 填入在线表本行（写 _edited，自动同步云端）
+  applyPredictToRow() {
+    const s = this._predict;
+    if (!s) return;
+    const all = Store.getData('forecast') || [];
+    const k = s.row._key != null ? s.row._key : forecastKey(s.row);
+    const idx = all.findIndex(r => forecastKey(r) === k);
+    if (idx === -1) { showToast('未找到原始行，保存失败', 'error'); return; }
+    if (!all[idx]._edited || typeof all[idx]._edited !== 'object') all[idx]._edited = {};
+    let filled = 0;
+    FUTURE_MONTHS.forEach((m, i) => {
+      const v = String(s.values[i + 1] ?? '').trim();
+      if (v === '') return;
+      all[idx]._edited['p' + m] = v;
+      filled++;
+    });
+    if (!filled) { showToast('没有可填入的数值', 'error'); return; }
+    Store.setData('forecast', all);
+    Store.addHistory({ user: this.userName, role: 'forecast', action: '预测填入', detail: `${s.row.channelSku || ''}: 2701–2712 填入 ${filled} 个值` });
+    showToast(`✓ 已填入在线表 2701–2712（${filled} 个月）并同步云端`, 'success');
+    this._predict = null;
+    Modal.close();
+    this.refresh();
   },
 
   // ---- 导出全表：严格按 xlsm 模板（销量预测 26列 + 结果 16列），运营编辑值(_edited)优先 ----

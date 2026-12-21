@@ -565,6 +565,25 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .fc-tag-btn.active { background: #1e293b; color: #fff; border-color: #1e293b; }
 #fc-tag-profit.active { background: #b91c1c; border-color: #b91c1c; }
 #fc-tag-after.active { background: #c2410c; border-color: #c2410c; }
+/* ===== v301 预测表紧凑列（销售状态/采购员）——缩小左右留白，筛选箭头绝对定位不占列宽 ===== */
+.forecast-table th.fc-compact, .forecast-table td.fc-compact { padding-left: 5px; padding-right: 5px; }
+.forecast-table th.fc-compact:has(.col-filter-btn) { padding-right: 16px; }
+.forecast-table th.fc-compact .col-filter-btn { position: absolute; right: 1px; top: 50%; transform: translateY(-50%); min-width: 14px; padding: 1px 0; font-size: 9px; }
+/* ===== v301 预测工具弹窗 ===== */
+.fc-predict-head { margin-bottom: 8px; padding: 10px 12px; background: var(--bg-subtle, #f1f5f9); border-radius: 8px; font-size: 12px; line-height: 1.8; }
+.fc-predict-head strong { font-size: 15px; margin-right: 8px; }
+.fc-predict-meta { font-size: 12px; color: var(--text-muted); margin-bottom: 10px; }
+.fc-predict-warn { color: #b45309; font-weight: 600; }
+.fc-predict-scroll { overflow-x: auto; padding-bottom: 2px; }
+.fc-predict-grid { display: flex; gap: 5px; width: max-content; }
+.fc-predict-cell { flex: 0 0 auto; width: 44px; text-align: center; }
+.fc-predict-month { font-size: 11px; font-weight: 700; color: #b45309; padding: 4px 0; background: #f1f5f9; border-radius: 4px 4px 0 0; }
+.fc-predict-input { width: 44px; box-sizing: border-box; text-align: center; font-size: 13px; font-weight: 600; padding: 5px 2px; border: 1px solid #cbd5e1; border-radius: 0; outline: none; appearance: textfield; -moz-appearance: textfield; }
+.fc-predict-input::-webkit-outer-spin-button, .fc-predict-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.fc-predict-input:focus { border-color: #2563eb; background: #eff6ff; }
+.fc-predict-coef { font-size: 10px; color: var(--text-muted); padding: 3px 0; border: 1px solid #e2e8f0; border-top: none; border-radius: 0 0 4px 4px; background: #f8fafc; }
+.fc-predict-note { font-size: 11px; color: var(--text-muted); margin: 10px 0 0; line-height: 1.6; }
+.fc-predict-actions { margin-top: 14px; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 /* 计划/运营页表格由内容撑开高度，避免行被拉伸、下方留白 */
 #screen-operation .data-table,
 #screen-plan .data-table { height: fit-content; }
