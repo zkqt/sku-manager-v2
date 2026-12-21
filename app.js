@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v306';
+const APP_CODE_VERSION = '20261221v307';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8831,13 +8831,23 @@ const ForecastUI = {
     // 公司级别销量 = 加权月销(T-2)*0.6 + 正常库存月销(T)*0.4（用户口径），两列来自6平台表。
     const ws = parseFloat(row.weightedSales) || 0, ms = parseFloat(row.monthlySales) || 0;
     const companySales = (ws * 0.6 + ms * 0.4).toFixed(1);
+    // v307：白名单（云端 whitelist）按渠道SKU 匹配 —— 供应商ID / 供应商状态，匹配不到显示 '-'（同 SKU 多供应商用 / 连接去重）
+    const skuNormWl = normalizeText(row.channelSku);
+    const wlRows = skuNormWl ? (Store.getData('whitelist') || []).filter(r => normalizeText(r.channelSku) === skuNormWl) : [];
+    const wlJoin = (arr) => {
+      const out = [];
+      arr.forEach(v => { const s = String(v == null ? '' : v).trim(); if (s && !out.includes(s)) out.push(s); });
+      return out.join(' / ');
+    };
+    const wlSupplier = wlRows.length ? wlJoin(wlRows.map(r => r.supplier)) : '';
+    const wlStatus = wlRows.length ? wlJoin(wlRows.map(r => r.supplierStatus)) : '';
     // 等级/30D/公司级别销量 是用户对 6平台表三列的业务叫法（priority / 30d(T-2) / 计算值）
     const attrs = [
       ['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country],
       ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales],
       ['货品ID', row.goodsId], ['品类', row.displayName], ['大类', row.bigCategory],
       ['新品标记', row.isNewProduct], ['是否偏仓', row.isBiasWarehouse], ['采购员', row.priorityBuyer],
-      ['计划负责人', row.planManager],
+      ['计划负责人', row.planManager], ['供应商ID', wlSupplier], ['供应商状态', wlStatus],
     ];
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
