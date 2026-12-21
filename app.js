@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v299';
+const APP_CODE_VERSION = '20261221v300';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -7759,18 +7759,66 @@ function fcRateNum(v) {
   // 四舍五入消除 0.044*100=4.3999 的浮点误差，保证 4.4% 边界可达
   return Math.abs(n) <= 1 ? Math.round(n * 10000) / 100 : n;
 }
-// 高售后打标：按品类（显示名称）+ 渠道。渠道1 阈值更严，非渠道1 阈值放宽。
-// 减震器：渠道1 ≥4.4%，非渠道1 ≥10%；车盖：渠道1 ≥8%，非渠道1 ≥16%
+// v300：其他品类（减震器/车盖之外）1.5倍品类售后率阈值表，单位 %。来源：运营给的品类售后率表。
+// 无论哪个渠道，售后率 ≥ 对应阈值即打「高售后」。
+const FC_AFTERSALES_THRESHOLDS = {
+  '燃油泵': 3.79, '半轴': 6.25, '进气歧管': 5.57, '汽车大灯总成': 3.79,
+  '汽车交流发电机': 7.16, '轮毂单元': 3.37, '分电器': 3.87, '化油器': 4.16,
+  '改装大灯': 9.02, '空气流量传感器': 4.56, '后视镜': 3.50, '后保险杠': 6.15,
+  '刹车组合': 6.17, '轮毂垫片': 3.82, '汽车尾灯M': 5.51, '汽车水泵': 3.34,
+  '电子节气门阀体': 4.90, '转向器': 3.86, '鼓风机': 4.59, '气门室盖': 2.98,
+  '脚踏板': 9.25, '排气歧管': 8.00, '水泵节温器组合': 4.89, '散热器风扇': 4.00,
+  '控制臂': 2.47, '电动车窗开关': 12.33, '卡钳': 3.22, '手动工具': 1.94,
+  '玻璃升降器': 3.77, '前保险杠': 4.51, '散热器': 3.86, '汽车尾灯': 12.94,
+  '水泵组合': 6.21, '原装风扇': 3.18, '空气悬挂气泵': 10.07, '涡轮增压器': 8.79,
+  '喷油嘴': 5.46, '燃油泵总成': 4.81, '行李架': 4.93, '汽车大灯总成汽车尾灯M组合': 2.30,
+  '氧传感器': 7.17, 'EGR阀': 6.19, '凸轮轴位置传感器': 7.14, '转向助力泵': 5.30,
+  '空调压缩机': 42.39, '高压油泵': 10.82, '后玻璃挡': 7.41, '气弹簧': 30.00,
+  '拖车臂': 6.00, '点火线圈': 7.12, '差速器': 8.06, '散热管维修包': 6.62,
+  '保险杠骨架': 6.25, 'ABS传感器': 2.64, '高性能燃油泵': 4.07, '传动轴': 2.50,
+  'HID灯泡': 1.50, '变速箱线路板': 3.19, '怠速控制阀': 3.08, '脚垫': 28.57,
+  '胎压检测传感器': 10.40, 'VVT阀': 5.84, '在线产品': 8.33, '碳罐排气电磁阀': 2.40,
+  '退件产品': 0.00, '曲轴位置传感器': 150.00, '集风罩': 60.00, '尾门': 150.00,
+  '汽车尾门电动撑杆': 9.38, '中冷器': 2.05, '氮氧传感器': 30.00, '雪橇固定架': 21.43,
+  '尾喉': 3.78, '车顶水箱': 7.89, '碳罐电磁阀（碳罐清洗阀）': 4.29, '正时链条套件': 6.43,
+  '门把手底座': 2.21, '拖车控制器': 3.57, '节气门阀体': 2.54, '进气管': 0.40,
+  '机械油泵': 0.64
+};
+// 品类名 → 阈值：精确匹配优先；匹配不到再双向包含，取最具体的（最长的 key），避免"汽车尾灯"抢走"汽车尾灯M"
+function fcCategoryThreshold(category) {
+  const n = normalizeText(category);
+  if (!n) return null;
+  for (const k in FC_AFTERSALES_THRESHOLDS) {
+    if (normalizeText(k) === n) return FC_AFTERSALES_THRESHOLDS[k];
+  }
+  let best = null, bestLen = 0;
+  for (const k in FC_AFTERSALES_THRESHOLDS) {
+    const nk = normalizeText(k);
+    if (!nk) continue;
+    if (n.includes(nk) || nk.includes(n)) {
+      if (nk.length > bestLen) { bestLen = nk.length; best = FC_AFTERSALES_THRESHOLDS[k]; }
+    }
+  }
+  return best;
+}
+// 高售后打标：按品类（displayName，列名「品类」）。
+// ①减震器/车盖：按渠道区分——减震器 渠道1≥4.4%/非渠道1≥10%；车盖 渠道1≥8%/非渠道1≥16%
+// ②其他品类：查 1.5 倍阈值表，不区分渠道（v300）
 function fcHighAfterSales(row) {
   const name = normalizeText(row.displayName || '');
   const isShock = name.includes('减震器') || name.includes('减震');
   const isCover = name.includes('车盖');
-  if (!isShock && !isCover) return false;
-  const ch = cleanChannelName(row.channel || '');
-  const isCh1 = ch === '渠道1';
   const rate = fcRateNum(row.afterSalesRate);
-  const threshold = isShock ? (isCh1 ? 4.4 : 10) : (isCh1 ? 8 : 16);
-  return rate >= threshold;
+  if (isShock || isCover) {
+    const ch = cleanChannelName(row.channel || '');
+    const isCh1 = ch === '渠道1';
+    const threshold = isShock ? (isCh1 ? 4.4 : 10) : (isCh1 ? 8 : 16);
+    return rate >= threshold;
+  }
+  const th = fcCategoryThreshold(name);
+  if (th == null) return false;
+  // 阈值为 0（退件产品）时，只有确有售后率才标，避免空售后率被误标
+  return th > 0 ? rate >= th : rate > 0;
 }
 // 负利润打标：预估利润率为负
 function fcNegativeProfit(row) {
