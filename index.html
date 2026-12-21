@@ -24,13 +24,13 @@
   </script>
   <!-- v292 并行预取：下面串行加载器按依赖顺序执行(保证 CONFIG/APP_SUPABASE 就绪)，但下载提前并行开始，省掉 208KB supabase 阻塞 app.js 的串行等待 -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/supabase.min.js?v=20261221v295">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/lz-string.min.js?v=20261221v295">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/config.js?v=20261221v295">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/sync_config.js?v=20261221v295">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/app.js?v=20261221v295">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/style.css?v=20261221v295"
-        onerror="this.onerror=null;this.href='style.css?v=20261221v295'">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/supabase.min.js?v=20261221v296">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/lz-string.min.js?v=20261221v296">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/config.js?v=20261221v296">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/sync_config.js?v=20261221v296">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/app.js?v=20261221v296">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@682a83e/style.css?v=20261221v296"
+        onerror="this.onerror=null;this.href='style.css?v=20261221v296'">
   <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
        提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
   <script>
@@ -209,8 +209,8 @@
             <span class="upload-status" id="status-est_sales"></span>
           </div>
           <div class="upload-zone" data-filetype="forecast">
-            <h3>🔮 预测主表（30 列 · 整表覆盖）</h3>
-            <p class="upload-desc">仅这 30 列：提报月份/平台/渠道/渠道SKU/是否FBA/是否组合/是否PO/国家/运营负责人、2611、2612、2701–2710 预估、预测备注/覆盖时间节点、发货总量、2611-发货/2612-发货/2701-发货/2702-发货/2703-发货、发货备注。按 渠道+SKU+FBA+组合+PO+国家 聚合；重新上传将覆盖运营在线修改的值。</p>
+            <h3>🔮 预测主表（26 列 · 整表覆盖）</h3>
+            <p class="upload-desc">按「销售预估-表头已改-1201.xlsm」销量预测 sheet 26 列：平台/渠道/渠道SKU/是否FBA/是否组合/是否PO/国家/运营负责人、2701–2712 预估、销售预估备注/覆盖时间节点、发货总量、2701/2702、发货备注。按 渠道+SKU+FBA+组合+PO+国家 聚合；重新上传将覆盖运营在线修改的值。覆盖时间节点可填 Excel 日期或日期文本，看板自动显示短日期。</p>
             <label class="file-label">
               <input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleUpload('forecast', this.files[0])">
               <span class="btn-primary btn-sm">选择文件</span>
@@ -598,7 +598,7 @@
   <!-- v291 串行 CDN 加载器：优先 jsDelivr(快20倍)，失败回退本站；按依赖顺序加载保证 CONFIG/APP_SUPABASE 就绪 -->
   <script>
   (function(){
-    var V = '20261221v295';
+    var V = '20261221v296';
     var CDN = window.__CDN_BASE;
     var queue = ['supabase.min.js','lz-string.min.js','config.js','sync_config.js','app.js'];
     function loadOne(file, done){
