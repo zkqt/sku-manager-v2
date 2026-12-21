@@ -24,13 +24,13 @@
   </script>
   <!-- v292 并行预取：下面串行加载器按依赖顺序执行(保证 CONFIG/APP_SUPABASE 就绪)，但下载提前并行开始，省掉 208KB supabase 阻塞 app.js 的串行等待 -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/supabase.min.js?v=20261218v293">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/lz-string.min.js?v=20261218v293">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/config.js?v=20261218v293">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/sync_config.js?v=20261218v293">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/app.js?v=20261218v293">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/style.css?v=20261218v293"
-        onerror="this.onerror=null;this.href='style.css?v=20261218v293'">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/supabase.min.js?v=20261221v294">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/lz-string.min.js?v=20261221v294">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/config.js?v=20261221v294">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/sync_config.js?v=20261221v294">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/app.js?v=20261221v294">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ef96e6b/style.css?v=20261221v294"
+        onerror="this.onerror=null;this.href='style.css?v=20261221v294'">
   <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
        提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
   <script>
@@ -218,22 +218,13 @@
             <span class="upload-status" id="status-forecast"></span>
           </div>
           <div class="upload-zone" data-filetype="platform6">
-            <h3>📊 6平台表（其余属性/历史/财务/库存字段）</h3>
-            <p class="upload-desc">提供预测主表以外的全部字段：销售状态、大类、品类、陈总审批备注、实时/预测利润、售后率、推测销量、海外总库存/在仓/在途、国内总、预估断货日期、12月待排/已发、1月目标、年底剩余发货量、可共享库存汇总、等级30D、公司级别销量，以及 2601–2612 / 2501–2512 历史销量。按 渠道+SKU+FBA+组合+PO+国家 匹配回灌（只补主表空缺）。整表覆盖。</p>
+            <h3>📊 6平台表（属性/历史/财务/库存/交付字段 · 独立云端表）</h3>
+            <p class="upload-desc">只上传这些列：平台/渠道/渠道SKU/货品ID/是否FBA/是否组合/是否PO产品/国家/显示名称/大类/新品标记/销售状态/是否偏仓/优先级/采购员/运营负责人/计划负责人/接单·计划后可取消天数；30d/加权月销/正常库存月销；2025-1–2026-12 历史销量；海外仓总库存/在途/国内处理/国内实仓库存；在库可售天数/在库+在途可售天数；本月发货目标/待装柜/装柜中/待发货/已发货/交付数量/剩余交付/物流未处理、下月发货目标；生产周期/起订量/箱规/累计利润率/实时利润率/预估利润率/最新gmw/未收订单；年底备货备注/售后率。按 渠道+SKU+FBA+组合+PO+国家 匹配回灌（只补主表空缺）。整表覆盖，独立分片存储，不覆盖销量大表/预测主表。</p>
             <label class="file-label">
               <input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleUpload('platform6', this.files[0])">
               <span class="btn-primary btn-sm">选择文件</span>
             </label>
             <span class="upload-status" id="status-platform6"></span>
-          </div>
-          <div class="upload-zone" data-filetype="aftersales">
-            <h3>📉 售后率表（云端同步）</h3>
-            <p class="upload-desc">提供「售后率」，按 渠道+SKU+FBA+组合+PO+国家 匹配。整表覆盖。</p>
-            <label class="file-label">
-              <input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleUpload('aftersales', this.files[0])">
-              <span class="btn-primary btn-sm">选择文件</span>
-            </label>
-            <span class="upload-status" id="status-aftersales"></span>
           </div>
           <div class="upload-zone" data-filetype="delivery">
             <h3>📦 12月发货与采购交付明细（管理员上传，同步云端）</h3>
@@ -607,7 +598,7 @@
   <!-- v291 串行 CDN 加载器：优先 jsDelivr(快20倍)，失败回退本站；按依赖顺序加载保证 CONFIG/APP_SUPABASE 就绪 -->
   <script>
   (function(){
-    var V = '20261218v293';
+    var V = '20261221v294';
     var CDN = window.__CDN_BASE;
     var queue = ['supabase.min.js','lz-string.min.js','config.js','sync_config.js','app.js'];
     function loadOne(file, done){
