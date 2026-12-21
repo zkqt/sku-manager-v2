@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v301';
+const APP_CODE_VERSION = '20261221v302';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -7894,12 +7894,13 @@ function fcPredictDefaults(row, coefInfo) {
 }
 
 // v297：删除 5 个发货月列（2611/2612/2701/2702/2703-发货，用户已在看板移除）；平台/渠道加入多选筛选。
+// v302：平台/渠道解冻（不 sticky）；渠道SKU/运营负责人保留 freeze；2701–2712 标 month（仅全部列视图冻结）
 const FORECAST_COLS_CORE = [
-  { f: 'platform', l: '平台', freeze: true, filter: 'multi', filterKey: 'platform' },
-  { f: 'channel', l: '渠道', freeze: true, filter: 'multi', filterKey: 'channel' },
+  { f: 'platform', l: '平台', filter: 'multi', filterKey: 'platform' },
+  { f: 'channel', l: '渠道', filter: 'multi', filterKey: 'channel' },
   { f: 'channelSku', l: '渠道SKU', freeze: true, click: 'sku' },
   { f: 'opManager', l: '运营负责人', freeze: true },
-  ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true })),
+  ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true, month: true })),
   { f: 'forecastNote', l: '预测备注', edit: true },
   { f: 'coverNode', l: '覆盖时间节点', edit: true },
   { f: 'shipTotal', l: '发货总量', edit: true },
@@ -7914,21 +7915,21 @@ const FORECAST_COLS_ALL = [
   { f: 'displayName', l: '品类', filter: 'multi', filterKey: 'name' },
   { f: 'bigCategory', l: '大类', filter: 'multi', filterKey: 'big-category' },
   { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status', compact: true },
-  { f: 'priorityBuyer', l: '采购员', compact: true },
-  { f: 'planManager', l: '计划负责人' },
+  // v302：采购员/计划负责人挪进 SKU 详情弹窗，主表删除这两列
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
   { f: 'inTransit', l: '在途(T-2)' },
   { f: 'domesticStock', l: '国内实仓库存(T)' },
   { f: 'availableDays', l: '在库可售天数' },
   { f: 'availableDaysTransit', l: '在库+在途可售天数' },
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
-  { f: 'waitContainer', l: MONTH_NOW + '待装柜(T-2)' },
-  { f: 'loading', l: MONTH_NOW + '装柜中(T-2)' },
-  { f: 'waitShip', l: MONTH_NOW + '待发货(T-2)' },
-  { f: 'shipped', l: MONTH_NOW + '已发货(T-2)' },
-  { f: 'deliveryQty', l: MONTH_NOW + '交付数量(T-2)' },
-  { f: 'remainingDelivery', l: MONTH_NOW + '剩余交付(T-2)' },
-  { f: 'logisticsPending', l: MONTH_NOW + '物流未处理(T-2)' },
+  // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
+  { f: 'waitContainer', l: MONTH_NOW + '待装柜(T-2)', group: 'ship' },
+  { f: 'loading', l: MONTH_NOW + '装柜中(T-2)', group: 'ship' },
+  { f: 'waitShip', l: MONTH_NOW + '待发货(T-2)', group: 'ship' },
+  { f: 'shipped', l: MONTH_NOW + '已发货(T-2)', group: 'ship' },
+  { f: 'deliveryQty', l: MONTH_NOW + '交付数量(T-2)', group: 'ship' },
+  { f: 'remainingDelivery', l: MONTH_NOW + '剩余交付(T-2)', group: 'ship' },
+  { f: 'logisticsPending', l: MONTH_NOW + '物流未处理(T-2)', group: 'ship' },
   { f: 'nextMonthTarget', l: MONTH_NEXT + '发货目标(T)' },
   { f: 'productionCycle', l: '生产周期' },
   { f: 'moq', l: '起订量' },
@@ -7941,10 +7942,68 @@ const FORECAST_COLS_ALL = [
   { f: 'afterSalesRate', l: '售后率' },
 ];
 
+// v302：SKU 详情弹窗的历史销量趋势图（2025-1 – 2026-12 共 24 个月，折线 + 面积 + 最新点高亮）
+function fcHistTrendSvg(row) {
+  const months = HIST2_MONTHS.concat(HIST_MONTHS);
+  const data = months.map((m, i) => {
+    const v = parseFloat(String(row['h' + m] ?? '').replace(/,/g, ''));
+    return { m, i, v: isNaN(v) ? null : v };
+  });
+  const nums = data.filter(d => d.v != null);
+  if (!nums.length) return '<div class="fc-trend-empty">暂无历史销量数据</div>';
+  const W = 640, H = 150, L = 36, R = 12, T = 12, B = 22;
+  const maxV = Math.max(...nums.map(d => d.v));
+  const top = maxV > 0 ? maxV * 1.15 : 1;
+  const n = data.length;
+  const x = (i) => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0.5);
+  const y = (v) => T + (H - T - B) * (1 - v / top);
+  const baseY = H - B;
+  // 按连续有值的点分段画线/面积（缺月留断点）
+  const segs = []; let cur = [];
+  data.forEach(d => {
+    if (d.v != null) cur.push([x(d.i), y(d.v)]);
+    else if (cur.length) { segs.push(cur); cur = []; }
+  });
+  if (cur.length) segs.push(cur);
+  const lines = segs.map(pts => `<polyline points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
+  const areas = segs.map(pts => {
+    if (pts.length < 2) return '';
+    const firstX = pts[0][0].toFixed(1), lastX = pts[pts.length - 1][0].toFixed(1);
+    return `<polygon points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')} ${lastX},${baseY} ${firstX},${baseY}" fill="rgba(37,99,235,0.10)"/>`;
+  }).join('');
+  const ticks = [0, maxV / 2, maxV];
+  const grid = ticks.map((v, i) => {
+    const yy = y(v).toFixed(1);
+    return `<line x1="${L}" y1="${yy}" x2="${W - R}" y2="${yy}" stroke="#e2e8f0" stroke-width="1"${i > 0 ? ' stroke-dasharray="3 3"' : ''}/>` +
+      `<text x="${L - 6}" y="${(parseFloat(yy) + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#94a3b8">${Math.round(ticks[i])}</text>`;
+  }).join('');
+  const xTicks = [0, 6, 12, 18, 23].filter(i => i < n).map(i => {
+    const anchor = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
+    return `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" font-size="9" fill="#94a3b8">${months[i]}</text>`;
+  }).join('');
+  const dots = data.filter(d => d.v != null).map(d => {
+    const isLast = d.i === n - 1;
+    const r = isLast ? 3.6 : 2.2, fill = isLast ? '#ea580c' : '#2563eb';
+    return `<circle cx="${x(d.i).toFixed(1)}" cy="${y(d.v).toFixed(1)}" r="${r}" fill="${fill}" stroke="#fff" stroke-width="1"><title>${months[d.i]}：${d.v}</title></circle>`;
+  }).join('');
+  const last12 = data.slice(-12).filter(d => d.v != null).map(d => d.v);
+  const avg12 = last12.length ? last12.reduce((a, b) => a + b, 0) / last12.length : null;
+  const peak = nums.reduce((a, b) => b.v > a.v ? b : a);
+  const summary = [
+    avg12 != null ? `近12月均值 ${Math.round(avg12 * 10) / 10}` : '',
+    `峰值 ${peak.v}（${months[peak.i]}）`
+  ].filter(Boolean).join(' · ');
+  return `<div class="fc-trend-wrap">
+    <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量趋势图">${grid}${areas}${lines}${xTicks}${dots}</svg></div>
+    <div class="fc-trend-summary">${escapeHtml(summary)}</div>
+  </div>`;
+}
+
 const ForecastUI = {
   userName: '', filteredData: [], isAdmin: false,
   currentPage: 0, viewMode: 'core', skuSearch: '', editing: null, skuBatchSet: null,
   tagFilter: { profit: false, after: false }, // v298：负利润/高售后标签筛选（可同时开，取交集）
+  shipGroupOpen: false, // v302：全部列视图 7 个发货/交付列分组（默认收起）
 
   init(userName) {
     this.userName = userName;
@@ -7954,6 +8013,8 @@ const ForecastUI = {
     const badgeEl = $('#forecast-username');
     if (badgeEl) badgeEl.innerHTML = escapeHtml(userName) + badge;
     this.renderLastUpdate();
+    // v302：窗口尺寸变化时重算冻结列偏移
+    if (!this._onResize) { this._onResize = () => { if (this.userName) this.applyFrozenOffsets(); }; window.addEventListener('resize', this._onResize); }
     requestAnimationFrame(() => this.renderTable());
   },
 
@@ -8020,10 +8081,20 @@ const ForecastUI = {
     this.filteredData = data;
     this.currentPage = Math.min(this.currentPage, Math.max(0, Math.ceil(data.length / PAGE_SIZE) - 1));
     const pageData = getPageData(data, this.currentPage);
-    const cols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
-    // v299：全部列视图冻结到月份列结束（平台…2701-2712）；末尾 4 列（预测备注/覆盖至节点/发货总量/发货备注）不冻结，随横向滚动
-    const frozenCount = this.viewMode === 'all' ? FORECAST_COLS_CORE.length - 4 : cols.filter(c => c.freeze).length;
-    const isFrozen = (i) => i < frozenCount;
+    // v302：全部列视图下，7 个「X月待装柜…物流未处理」列做成 Excel 式分组：默认收起为一列，点 ＋ 展开、－ 收起
+    const baseCols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
+    let cols = baseCols;
+    if (this.viewMode === 'all' && !this.shipGroupOpen) {
+      const collapsed = []; let added = false;
+      baseCols.forEach(c => {
+        if (c.group === 'ship') {
+          if (!added) { collapsed.push({ f: '__shipGroup', l: MONTH_NOW + '发货/交付', groupCollapsed: true }); added = true; }
+        } else collapsed.push(c);
+      });
+      cols = collapsed;
+    }
+    // v302：冻结列 = 操作（固定最左）+ 渠道SKU/运营负责人 + 全部列视图的 2701–2712；平台/渠道不冻结
+    const isFrozen = (c) => !!(c.freeze || (this.viewMode === 'all' && c.month));
 
     // 模式按钮状态
     const coreBtn = $('#forecast-mode-core'), allBtn = $('#forecast-mode-all');
@@ -8039,60 +8110,100 @@ const ForecastUI = {
       return;
     }
 
-    // 冻结列偏移（宽度按列实际 min-width 累加，避免冻结变多后错位）
-    const freezeOffsets = {}; let cum = 0;
-    cols.forEach((c, i) => { if (isFrozen(i)) { freezeOffsets[i] = cum; cum += c.edit ? 74 : 90; } });
-
     let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
-    html += '<th style="min-width:80px">操作</th>';
-    cols.forEach((c, i) => {
-      const comp = c.compact ? ' fc-compact' : '';
-      const fs = isFrozen(i)
-        ? `class="frozen${i === 0 ? ' frozen-corner' : ''}${comp}" style="left:${freezeOffsets[i] || 0}px;z-index:${i === 0 ? 12 : 11};min-width:${c.edit ? 74 : 90}px"`
-        : (comp ? `class="${comp.trim()}"` : '');
+    // v302：操作列冻结在最左
+    html += '<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:86px;z-index:12">操作</th>';
+    cols.forEach((c) => {
+      const clsList = [];
+      if (isFrozen(c)) clsList.push('frozen');
+      if (c.compact) clsList.push('fc-compact');
+      if (c.groupCollapsed) clsList.push('fc-group-head');
+      if (c.group === 'ship' && c.f === 'waitContainer') clsList.push('fc-group-start');
+      const st = [`min-width:${c.groupCollapsed ? 104 : (c.edit ? 74 : 90)}px`];
+      if (isFrozen(c)) st.push('z-index:10');
+      const attr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''} style="${st.join(';')}"`;
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
       const filterBtn = (c.filter === 'multi' && c.filterKey)
         ? `<button type="button" class="col-filter-btn" title="多选筛选" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
-      html += `<th ${fs} title="${escapeHtml(c.l)}"><div class="th-with-filter"><span class="${cls}">${escapeHtml(c.l)}</span>${filterBtn}</div></th>`;
+      if (c.groupCollapsed) {
+        html += `<th${attr} title="点击展开 7 列：${escapeHtml(MONTH_NOW)}待装柜/装柜中/待发货/已发货/交付数量/剩余交付/物流未处理"><button type="button" class="fc-group-toggle" onclick="ForecastUI.toggleShipGroup(event)" title="展开分组">＋</button><span class="fc-group-label">${escapeHtml(c.l)}</span></th>`;
+      } else {
+        const groupBtn = (c.group === 'ship' && c.f === 'waitContainer')
+          ? `<button type="button" class="fc-group-toggle" onclick="ForecastUI.toggleShipGroup(event)" title="收起分组">－</button>` : '';
+        html += `<th${attr} title="${escapeHtml(c.l)}"><div class="th-with-filter">${groupBtn}<span class="${cls}">${escapeHtml(c.l)}</span>${filterBtn}</div></th>`;
+      }
     });
     html += '</tr></thead><tbody>';
 
     pageData.forEach((row, ri) => {
       const key = row._key != null ? row._key : forecastKey(row);
       const keyJs = escapeJsString(key);
-      const skuJs = escapeJsString(row.channelSku || '');
       html += '<tr>';
-      html += `<td style="white-space:nowrap"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
-      cols.forEach((c, ci) => {
-        const val = fcCellDisplay(c.f, row[c.f] ?? '');
-        const comp = c.compact ? ' fc-compact' : '';
-        const fs = isFrozen(ci)
-          ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}${comp}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8};min-width:${c.edit ? 74 : 90}px"`
-          : (comp ? `class="${comp.trim()}"` : '');
+      html += `<td class="frozen frozen-corner fc-op-col" style="left:0"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
+      cols.forEach((c) => {
+        if (c.groupCollapsed) {
+          html += `<td class="fc-group-collapsed" title="7 列已收起，点表头 ＋ 展开">—</td>`;
+          return;
+        }
         // v298：框选求和用原始值（百分比字段显示值已带 %，不能用显示值求和）
         const rawVal = row[c.f] ?? '';
-        const numAttr = fcIsNumField(c.f) && rawVal !== '' && rawVal != null && !isNaN(parseFloat(String(rawVal)))
-          ? ` data-fcnum="${escapeHtml(String(rawVal))}" class="fc-range-cell"` : '';
+        const val = fcCellDisplay(c.f, rawVal);
+        const clsList = [];
+        if (isFrozen(c)) clsList.push('frozen');
+        if (c.compact) clsList.push('fc-compact');
+        const isNumCell = fcIsNumField(c.f) && rawVal !== '' && rawVal != null && !isNaN(parseFloat(String(rawVal)));
+        if (isNumCell) clsList.push('fc-range-cell');
+        const st = [];
+        if (isFrozen(c)) st.push(`min-width:${c.edit ? 74 : 90}px`, 'z-index:8');
+        const tdAttr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''}${st.length ? ` style="${st.join(';')}"` : ''}${isNumCell ? ` data-fcnum="${escapeHtml(String(rawVal))}"` : ''}`;
         if (c.click === 'sku') {
           // v298：SKU 前打标——负利润 / 高售后
           let tags = '';
           if (fcNegativeProfit(row)) tags += '<span class="fc-tag fc-tag-profit">负利润</span>';
           if (fcHighAfterSales(row)) tags += '<span class="fc-tag fc-tag-after">高售后</span>';
-          html += `<td ${fs}>${tags}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
+          html += `<td${tdAttr}>${tags}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
         } else if (c.edit) {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
           const cellCls = edited ? 'editable fc-edited' : 'editable';
-          html += `<td ${fs}${numAttr}><span class="${cellCls}" onclick="ForecastUI.startEdit(${ri}, '${c.f}', this)" title="点击编辑（自动保存云端）">${escapeHtml(val) || '<span style="color:#bbb">—</span>'}</span></td>`;
+          html += `<td${tdAttr}><span class="${cellCls}" onclick="ForecastUI.startEdit(${ri}, '${c.f}', this)" title="点击编辑（自动保存云端）">${escapeHtml(val) || '<span style="color:#bbb">—</span>'}</span></td>`;
         } else {
-          html += `<td ${fs}${numAttr} title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
+          html += `<td${tdAttr} title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
         }
       });
       html += '</tr>';
     });
     html += '</tbody></table></div>';
     wrap.innerHTML = html;
+    this.applyFrozenOffsets();
     const pg = $('#forecast-pagination');
     if (pg) renderPagination('forecast-pagination', data.length, this.currentPage, 'ForecastUI.goToPage');
+  },
+
+  // v302：冻结列按实际渲染宽度计算 left 偏移（操作列最左，平台/渠道不冻结可滚动）
+  applyFrozenOffsets() {
+    const wrap = $('#forecast-table');
+    if (!wrap) return;
+    const table = wrap.querySelector('table.forecast-table');
+    if (!table) return;
+    const ths = Array.from(table.querySelectorAll('thead tr:first-child th'));
+    const leftMap = new Map();
+    let acc = 0;
+    ths.forEach((th, idx) => {
+      if (!th.classList.contains('frozen')) return;
+      th.style.left = acc + 'px';
+      leftMap.set(idx, acc);
+      acc += th.getBoundingClientRect().width;
+    });
+    table.querySelectorAll('tbody tr').forEach(tr => {
+      const cells = tr.children;
+      leftMap.forEach((left, idx) => { if (cells[idx]) cells[idx].style.left = left + 'px'; });
+    });
+  },
+
+  toggleShipGroup(e) {
+    if (e && e.stopPropagation) e.stopPropagation();
+    this.shipGroupOpen = !this.shipGroupOpen;
+    this.renderTable();
   },
 
   goToPage(p) { this.currentPage = p; this.renderTable(); },
@@ -8166,6 +8277,7 @@ const ForecastUI = {
       ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales],
       ['货品ID', row.goodsId], ['品类', row.displayName], ['大类', row.bigCategory],
       ['新品标记', row.isNewProduct], ['是否偏仓', row.isBiasWarehouse], ['采购员', row.priorityBuyer],
+      ['计划负责人', row.planManager],
     ];
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
@@ -8184,6 +8296,7 @@ const ForecastUI = {
       <h4 style="margin:0 0 10px;font-size:14px">关键属性</h4>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px">${sixHtml}</div>
       <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12</h4>
+      ${fcHistTrendSvg(row)}
       ${histHtml}
       <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销(T-2)×0.6+正常库存月销(T)×0.4，历史数据不占主表列宽，在此查看。</p>`;
     Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);

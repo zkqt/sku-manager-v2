@@ -569,8 +569,20 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .forecast-table th.fc-compact, .forecast-table td.fc-compact { padding-left: 5px; padding-right: 5px; }
 .forecast-table th.fc-compact:has(.col-filter-btn) { padding-right: 16px; }
 .forecast-table th.fc-compact .col-filter-btn { position: absolute; right: 1px; top: 50%; transform: translateY(-50%); min-width: 14px; padding: 1px 0; font-size: 9px; }
-/* ===== v301 预测工具弹窗 ===== */
-.fc-predict-head { margin-bottom: 8px; padding: 10px 12px; background: var(--bg-subtle, #f1f5f9); border-radius: 8px; font-size: 12px; line-height: 1.8; }
+/* ===== v302 预测看板：操作列冻结 + 发货/交付列分组折叠 + SKU 弹窗趋势图 ===== */
+.forecast-table th.fc-op-col, .forecast-table td.fc-op-col { min-width: 86px; box-sizing: border-box; white-space: nowrap; }
+.fc-group-toggle { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-right: 4px; padding: 0; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; color: #334155; font-size: 12px; line-height: 1; cursor: pointer; vertical-align: middle; font-family: inherit; flex: 0 0 auto; }
+.fc-group-toggle:hover { background: #e2e8f0; border-color: #94a3b8; }
+.forecast-table th.fc-group-start .th-with-filter { justify-content: flex-start; }
+.forecast-table th.fc-group-start .fc-group-toggle { margin-right: 3px; }
+.forecast-table th.fc-group-head { background: #f8fafc; cursor: pointer; text-align: left; }
+.forecast-table th.fc-group-head .fc-group-label { margin-left: 2px; color: #475569; font-weight: 600; }
+.forecast-table td.fc-group-collapsed { color: #94a3b8; text-align: center; }
+.fc-trend-wrap { margin-bottom: 12px; padding: 8px 10px 6px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
+.fc-trend-svg-scroll { width: 100%; overflow: hidden; }
+.fc-trend-summary { font-size: 11px; color: var(--text-muted); text-align: right; margin-top: 2px; }
+.fc-trend-empty { font-size: 12px; color: var(--text-muted); padding: 12px; text-align: center; }
+/* ===== v301 预测工具弹窗 ===== */.fc-predict-head { margin-bottom: 8px; padding: 10px 12px; background: var(--bg-subtle, #f1f5f9); border-radius: 8px; font-size: 12px; line-height: 1.8; }
 .fc-predict-head strong { font-size: 15px; margin-right: 8px; }
 .fc-predict-meta { font-size: 12px; color: var(--text-muted); margin-bottom: 10px; }
 .fc-predict-warn { color: #b45309; font-weight: 600; }
