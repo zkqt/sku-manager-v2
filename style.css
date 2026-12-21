@@ -596,6 +596,11 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .fc-predict-coef { font-size: 10px; color: var(--text-muted); padding: 3px 0; border: 1px solid #e2e8f0; border-top: none; border-radius: 0 0 4px 4px; background: #f8fafc; }
 .fc-predict-note { font-size: 11px; color: var(--text-muted); margin: 10px 0 0; line-height: 1.6; }
 .fc-predict-actions { margin-top: 14px; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+/* v303：预测弹窗「撤回在线表修改」按钮与已填入提示 */
+.fc-predict-actions .btn-sm.fc-predict-undo { border-color: #f59e0b; color: #b45309; background: #fffbeb; }
+.fc-predict-actions .btn-sm.fc-predict-undo:hover:not(:disabled) { background: #fef3c7; border-color: #f59e0b; }
+.fc-predict-actions .btn-sm.fc-predict-undo:disabled { opacity: .5; cursor: not-allowed; background: #f8fafc; color: #94a3b8; border-color: #e2e8f0; }
+.fc-predict-undo-hint { margin-top: 10px; padding: 6px 10px; font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; line-height: 1.6; }
 /* 计划/运营页表格由内容撑开高度，避免行被拉伸、下方留白 */
 #screen-operation .data-table,
 #screen-plan .data-table { height: fit-content; }

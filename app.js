@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v302';
+const APP_CODE_VERSION = '20261221v303';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -7921,6 +7921,7 @@ const FORECAST_COLS_ALL = [
   { f: 'domesticStock', l: '国内实仓库存(T)' },
   { f: 'availableDays', l: '在库可售天数' },
   { f: 'availableDaysTransit', l: '在库+在途可售天数' },
+  { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
   { f: 'waitContainer', l: MONTH_NOW + '待装柜(T-2)', group: 'ship' },
@@ -8004,6 +8005,8 @@ const ForecastUI = {
   currentPage: 0, viewMode: 'core', skuSearch: '', editing: null, skuBatchSet: null,
   tagFilter: { profit: false, after: false }, // v298：负利润/高售后标签筛选（可同时开，取交集）
   shipGroupOpen: false, // v302：全部列视图 7 个发货/交付列分组（默认收起）
+  _predict: null,       // v301：预测工具当前编辑状态 { key, row, coef, values }
+  _predictUndo: null,   // v303：上次「填入在线表」前的快照 { key, sku, prev:{p2701..p2712旧值}, at }，供弹窗撤回
 
   init(userName) {
     this.userName = userName;
@@ -8324,6 +8327,13 @@ const ForecastUI = {
     const warn = coef.fallback
       ? `<span class="fc-predict-warn">大类「${escapeHtml(coef.cat || '空')}」在 ${coef.group} 区没有，按「其他」系数</span>`
       : `取系数：${coef.group} · ${escapeHtml(coef.usedKey)}`;
+    // v303：撤回按钮——仅当本次会话里对此行点过「填入在线表」时才可点，点后把 2701–2712 恢复为填入前的值
+    const undo = (this._predictUndo && this._predictUndo.key === s.key) ? this._predictUndo : null;
+    const undoAt = undo ? new Date(undo.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
+    const undoHint = undo
+      ? `<div class="fc-predict-undo-hint">🕘 已于 ${escapeHtml(undoAt)} 填入在线表，可点「撤回在线表修改」把本行 2701–2712 恢复为填入前的值。</div>`
+      : '';
+    const undoBtn = `<button class="btn-sm fc-predict-undo" onclick="ForecastUI.undoPredictApply()" title="${undo ? `把在线表本行 2701–2712 恢复为 ${escapeHtml(undoAt)} 填入前的值（其他列不受影响）` : '还没有可撤回的填入记录：先点「填入在线表」，之后可在这里撤回'}"${undo ? '' : ' disabled'}>↩ 撤回在线表修改</button>`;
     const body = `
       <div class="fc-predict-head">
         <strong>${escapeHtml(row.channelSku || '-')}</strong>
@@ -8332,8 +8342,10 @@ const ForecastUI = {
       <div class="fc-predict-meta">${warn}</div>
       <div class="fc-predict-scroll"><div class="fc-predict-grid">${cells}</div></div>
       <p class="fc-predict-note">默认值：2612 = ROUND(2611 历史销量 × 当月系数, 0)，之后每月 = ROUND(上月值 × 当月系数, 0)。运营可改任意月份数值，后面的月份会自动按公式重算；确认后点「填入在线表」写回本行 2701–2712（自动保存云端）。</p>
+      ${undoHint}
       <div class="fc-predict-actions">
         <button class="btn-sm" onclick="ForecastUI.resetPredictDefaults()">恢复默认</button>
+        ${undoBtn}
         <button class="btn-sm" onclick="Modal.close()">关闭</button>
         <button class="btn-primary btn-sm" onclick="ForecastUI.applyPredictToRow()">✓ 填入在线表 2701–2712</button>
       </div>`;
@@ -8364,7 +8376,7 @@ const ForecastUI = {
     this.renderPredictModal();
   },
 
-  // 一键把工具里的 2701–2712 填入在线表本行（写 _edited，自动同步云端）
+  // 一键把工具里的 2701–2712 填入在线表本行（写 _edited，自动同步云端）；v303 填入前快照旧值供「撤回在线表修改」
   applyPredictToRow() {
     const s = this._predict;
     if (!s) return;
@@ -8373,20 +8385,53 @@ const ForecastUI = {
     const idx = all.findIndex(r => forecastKey(r) === k);
     if (idx === -1) { showToast('未找到原始行，保存失败', 'error'); return; }
     if (!all[idx]._edited || typeof all[idx]._edited !== 'object') all[idx]._edited = {};
-    let filled = 0;
+    // 先筛出要写入的月份，没有可填值就直接报错（不写云端、也不记撤回快照）
+    const entries = [];
     FUTURE_MONTHS.forEach((m, i) => {
       const v = String(s.values[i + 1] ?? '').trim();
-      if (v === '') return;
-      all[idx]._edited['p' + m] = v;
-      filled++;
+      if (v !== '') entries.push(['p' + m, v]);
     });
-    if (!filled) { showToast('没有可填入的数值', 'error'); return; }
+    if (!entries.length) { showToast('没有可填入的数值', 'error'); return; }
+    // 记录「填入前」本行 2701–2712 在 _edited 里的原值（原本没改过的字段也记下"不存在"），撤回时原样还原；
+    // 连续多次填入仍只保留最早那次快照，撤回一次即可回到最初状态
+    if (!(this._predictUndo && this._predictUndo.key === k)) {
+      const prev = {};
+      FUTURE_MONTHS.forEach(m => {
+        const f = 'p' + m;
+        if (Object.prototype.hasOwnProperty.call(all[idx]._edited, f)) prev[f] = all[idx]._edited[f];
+      });
+      this._predictUndo = { key: k, sku: s.row.channelSku || '', prev, at: Date.now() };
+    }
+    entries.forEach(([f, v]) => { all[idx]._edited[f] = v; });
+    const filled = entries.length;
     Store.setData('forecast', all);
     Store.addHistory({ user: this.userName, role: 'forecast', action: '预测填入', detail: `${s.row.channelSku || ''}: 2701–2712 填入 ${filled} 个值` });
-    showToast(`✓ 已填入在线表 2701–2712（${filled} 个月）并同步云端`, 'success');
-    this._predict = null;
-    Modal.close();
+    showToast(`✓ 已填入在线表 2701–2712（${filled} 个月）并同步云端，可点「撤回在线表修改」恢复`, 'success');
     this.refresh();
+    this.renderPredictModal(); // v303：填入后保留弹窗，此时「撤回在线表修改」可点
+  },
+
+  // v303：撤回上一次「填入在线表」——只把本行 2701–2712 恢复为填入前的值，预测备注等其他列不动
+  undoPredictApply() {
+    const u = this._predictUndo;
+    if (!u) { showToast('没有可撤回的填入记录', 'error'); return; }
+    const all = Store.getData('forecast') || [];
+    const idx = all.findIndex(r => forecastKey(r) === u.key);
+    if (idx === -1) { showToast('未找到原始行，撤回失败', 'error'); return; }
+    const row = all[idx];
+    if (!row._edited || typeof row._edited !== 'object') row._edited = {};
+    FUTURE_MONTHS.forEach(m => {
+      const f = 'p' + m;
+      if (Object.prototype.hasOwnProperty.call(u.prev, f)) row._edited[f] = u.prev[f];
+      else delete row._edited[f];
+    });
+    if (!Object.keys(row._edited).length) delete row._edited; // 没有其他在线修改时保持行结构干净
+    Store.setData('forecast', all);
+    Store.addHistory({ user: this.userName, role: 'forecast', action: '预测撤回', detail: `${u.sku || ''}: 撤回在线表填入，2701–2712 恢复为填入前` });
+    this._predictUndo = null;
+    showToast('↩ 已撤回：在线表 2701–2712 已恢复为填入前的值', 'success');
+    this.refresh();
+    if (this._predict) this.renderPredictModal();
   },
 
   // ---- 导出全表：严格按 xlsm 模板（销量预测 26列 + 结果 16列），运营编辑值(_edited)优先 ----
