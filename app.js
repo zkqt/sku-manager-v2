@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v297';
+const APP_CODE_VERSION = '20261221v298';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -2617,7 +2617,7 @@ const ExcelParser = {
         forecastProfit: get(['预估利润率', '预测利润']),
         latestGmw: get(['最新gmw', 'gmw']),
         domesticOrder: get(['未收订单']),
-        approvalNote: get(['年底备货备注', '陈总审批年底备货备注']),
+        approvalNote: get(['陈总年底备货备注', '陈总审批年底备货备注', '年底备货备注']),
         afterSalesRate: get(['售后率']),
       };
       // 历史销量：2025-1..2025-12 / 2026-1..2026-12（T-2）。用「YYYY-M」表头匹配，兼容原名。
@@ -7652,8 +7652,8 @@ const FcRangeSum = {
     let sum = 0, count = 0;
     cells.forEach(cell => {
       const r = cell.getBoundingClientRect();
-      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      const inside = cx >= left && cx <= right && cy >= top && cy <= bottom;
+      // v298：矩形相交即选中（不再要求中心点落入）——弹窗格子小、拖选更灵敏
+      const inside = r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom;
       if (inside) {
         cell.classList.add('fc-range-sel');
         const n = parseFloat(String(cell.getAttribute('data-fcnum')).replace(/,/g, ''));
@@ -7677,9 +7677,10 @@ const FcRangeSum = {
   },
 
   onDown(e) {
-    // 只响应主键；起点必须是数字单元格
+    // 只响应主键；起点是数字单元格或数字格所在的历史条目（弹窗格子小，宽松起点）
     if (e.button !== 0) return;
-    const cell = e.target.closest('[data-fcnum]');
+    let cell = e.target.closest('[data-fcnum]');
+    if (!cell && e.target.closest('.fc-hist-grid')) cell = e.target.closest('.fc-detail-item');
     if (!cell) { this.clearSelection(); this.hideBar(); return; }
     // 找到承载框选的容器：主表表格 or 弹窗历史网格
     const scope = cell.closest('.forecast-table') || cell.closest('.fc-hist-grid');
@@ -7693,7 +7694,7 @@ const FcRangeSum = {
   onMove(e) {
     if (!this.selecting || !this.startPt) return;
     const dx = e.clientX - this.startPt.x, dy = e.clientY - this.startPt.y;
-    if (!this.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return; // 阈值：单击不改框选
+    if (!this.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return; // v298：阈值降到2px，弹窗小格拖选更灵敏
     if (!this.moved) { this.moved = true; document.body.classList.add('fc-range-selecting'); }
     this.paint(this.startPt.x, this.startPt.y, e.clientX, e.clientY);
   },
@@ -7738,8 +7739,50 @@ function fcShortDate(v) {
   }
   return s;
 }
-// 预测单元格显示值：覆盖时间节点转短日期
-function fcCellDisplay(f, val) { return f === 'coverNode' ? fcShortDate(val) : val; }
+// ===== v298 打标 / 格式化 =====
+// 百分比字段：源值可能是 0.044（小数）也可能已是 4.4（百分数），统一显示成 "4.4%"。
+const FC_PCT_FIELDS = new Set(['cumulativeProfit', 'realProfit', 'forecastProfit', 'afterSalesRate']);
+function fcPct(v) {
+  if (v === '' || v == null) return v;
+  const s = String(v).trim();
+  if (s.includes('%')) return s;
+  const n = parseFloat(s);
+  if (isNaN(n)) return s;
+  // 绝对值 <=1 视为小数比例（0.044 → 4.4%），否则视为已是百分数（4.4 → 4.4%）
+  const pct = Math.abs(n) <= 1 ? n * 100 : n;
+  return (Math.round(pct * 100) / 100) + '%';
+}
+// 取售后率数值（统一成百分数口径，如 0.044 / 4.4 → 4.4）
+function fcRateNum(v) {
+  const n = parseFloat(String(v ?? '').replace('%', ''));
+  if (isNaN(n)) return 0;
+  // 四舍五入消除 0.044*100=4.3999 的浮点误差，保证 4.4% 边界可达
+  return Math.abs(n) <= 1 ? Math.round(n * 10000) / 100 : n;
+}
+// 高售后打标：按品类（显示名称）+ 渠道。渠道1 阈值更严，非渠道1 阈值放宽。
+// 减震器：渠道1 ≥4.4%，非渠道1 ≥10%；车盖：渠道1 ≥8%，非渠道1 ≥16%
+function fcHighAfterSales(row) {
+  const name = normalizeText(row.displayName || '');
+  const isShock = name.includes('减震器') || name.includes('减震');
+  const isCover = name.includes('车盖');
+  if (!isShock && !isCover) return false;
+  const ch = cleanChannelName(row.channel || '');
+  const isCh1 = ch === '渠道1';
+  const rate = fcRateNum(row.afterSalesRate);
+  const threshold = isShock ? (isCh1 ? 4.4 : 10) : (isCh1 ? 8 : 16);
+  return rate >= threshold;
+}
+// 负利润打标：预估利润率为负
+function fcNegativeProfit(row) {
+  const n = parseFloat(String(row.forecastProfit ?? '').replace('%', ''));
+  return !isNaN(n) && n < 0;
+}
+// 预测单元格显示值：覆盖时间节点转短日期；利润率/售后率转百分比
+function fcCellDisplay(f, val) {
+  if (f === 'coverNode') return fcShortDate(val);
+  if (FC_PCT_FIELDS.has(f)) return fcPct(val);
+  return val;
+}
 
 // v297：删除 5 个发货月列（2611/2612/2701/2702/2703-发货，用户已在看板移除）；平台/渠道加入多选筛选。
 const FORECAST_COLS_CORE = [
@@ -7750,7 +7793,7 @@ const FORECAST_COLS_CORE = [
   ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true })),
   { f: 'forecastNote', l: '预测备注', edit: true, freeze: true },
   { f: 'coverNode', l: '覆盖时间节点', edit: true },
-  { f: 'shipTotal', l: '发货总量' },
+  { f: 'shipTotal', l: '发货总量', edit: true },
   { f: 'shipNote', l: '发货备注', edit: true },
 ];
 // 6平台表回灌的补充列（全部列视图）—— v297 精简：删除已在弹窗展示的字段（FBA/组合/PO/国家/新品标记/
@@ -7758,11 +7801,10 @@ const FORECAST_COLS_CORE = [
 // 保留显示名称/大类/销售状态供筛选，其余为看板仍需要的库存/交付/利润字段。
 const FORECAST_COLS_ALL = [
   ...FORECAST_COLS_CORE,
-  { f: 'goodsId', l: '货品ID' },
-  { f: 'displayName', l: '显示名称', filter: 'multi', filterKey: 'name' },
+  { f: 'goodsId', l: '货品ID', filter: 'multi', filterKey: 'goods-id' },
+  { f: 'displayName', l: '品类', filter: 'multi', filterKey: 'name' },
   { f: 'bigCategory', l: '大类', filter: 'multi', filterKey: 'big-category' },
   { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status' },
-  { f: 'isBiasWarehouse', l: '是否偏仓' },
   { f: 'priorityBuyer', l: '采购员' },
   { f: 'planManager', l: '计划负责人' },
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
@@ -7786,13 +7828,14 @@ const FORECAST_COLS_ALL = [
   { f: 'realProfit', l: '实时利润率' },
   { f: 'forecastProfit', l: '预估利润率' },
   { f: 'domesticOrder', l: '未收订单(T)' },
-  { f: 'approvalNote', l: '年底备货备注' },
+  { f: 'approvalNote', l: '陈总年底备货备注' },
   { f: 'afterSalesRate', l: '售后率' },
 ];
 
 const ForecastUI = {
   userName: '', filteredData: [], isAdmin: false,
   currentPage: 0, viewMode: 'core', skuSearch: '', editing: null, skuBatchSet: null,
+  tagFilter: { profit: false, after: false }, // v298：负利润/高售后标签筛选（可同时开，取交集）
 
   init(userName) {
     this.userName = userName;
@@ -7829,9 +7872,31 @@ const ForecastUI = {
     const q = this.skuSearch.trim();
     if (q) data = data.filter(r => normalizeText(r.channelSku).includes(normalizeText(q)));
     if (this.skuBatchSet && this.skuBatchSet.size) data = data.filter(r => this.skuBatchSet.has(normalizeText(r.channelSku)));
+    // v298：标签筛选（负利润/高售后，可同时开取交集）
+    if (this.tagFilter.profit) data = data.filter(fcNegativeProfit);
+    if (this.tagFilter.after) data = data.filter(fcHighAfterSales);
     // v297：表头多选筛选（平台/渠道/显示名称/大类/销售状态）——与运营看板同款
     if (typeof this.applyMultiFilters === 'function') data = this.applyMultiFilters(data);
     return data;
+  },
+
+  // v298：工具栏标签筛选按钮（可叠加）
+  toggleTagFilter(tag) {
+    if (!(tag in this.tagFilter)) return;
+    this.tagFilter[tag] = !this.tagFilter[tag];
+    this.currentPage = 0;
+    const bp = $('#fc-tag-profit'), ba = $('#fc-tag-after');
+    if (bp) bp.classList.toggle('active', this.tagFilter.profit);
+    if (ba) ba.classList.toggle('active', this.tagFilter.after);
+    this.renderTable();
+  },
+  clearTagFilters() {
+    this.tagFilter = { profit: false, after: false };
+    const bp = $('#fc-tag-profit'), ba = $('#fc-tag-after');
+    if (bp) bp.classList.remove('active');
+    if (ba) ba.classList.remove('active');
+    this.currentPage = 0;
+    this.renderTable();
   },
 
   setViewMode(mode) {
@@ -7847,6 +7912,9 @@ const ForecastUI = {
     this.currentPage = Math.min(this.currentPage, Math.max(0, Math.ceil(data.length / PAGE_SIZE) - 1));
     const pageData = getPageData(data, this.currentPage);
     const cols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
+    // v298：全部列视图冻结整个 CORE 区段（平台…发货备注），横向滚动时核心预测列固定可见
+    const frozenCount = this.viewMode === 'all' ? FORECAST_COLS_CORE.length : cols.filter(c => c.freeze).length;
+    const isFrozen = (i) => i < frozenCount;
 
     // 模式按钮状态
     const coreBtn = $('#forecast-mode-core'), allBtn = $('#forecast-mode-all');
@@ -7862,14 +7930,14 @@ const ForecastUI = {
       return;
     }
 
-    // 冻结列偏移
+    // 冻结列偏移（宽度按列实际 min-width 累加，避免冻结变多后错位）
     const freezeOffsets = {}; let cum = 0;
-    cols.forEach((c, i) => { if (c.freeze) { freezeOffsets[i] = cum; cum += 90; } }); // 与 th 的 min-width:90px 一致
+    cols.forEach((c, i) => { if (isFrozen(i)) { freezeOffsets[i] = cum; cum += c.edit ? 74 : 90; } });
 
     let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
     html += '<th style="min-width:80px">操作</th>';
     cols.forEach((c, i) => {
-      const fs = c.freeze ? `class="frozen${i === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[i] || 0}px;z-index:${i === 0 ? 12 : 11};min-width:${c.edit ? 74 : 90}px"` : '';
+      const fs = isFrozen(i) ? `class="frozen${i === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[i] || 0}px;z-index:${i === 0 ? 12 : 11};min-width:${c.edit ? 74 : 90}px"` : '';
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
       const filterBtn = (c.filter === 'multi' && c.filterKey)
         ? `<button type="button" class="col-filter-btn" title="多选筛选" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
@@ -7885,12 +7953,17 @@ const ForecastUI = {
       html += `<td style="white-space:nowrap"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
       cols.forEach((c, ci) => {
         const val = fcCellDisplay(c.f, row[c.f] ?? '');
-        const fs = c.freeze ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8}"` : '';
-        // v297：数字单元格标记 data-fcnum，供 Excel 式框选求和；coverNode 是短日期，排除
-        const numAttr = fcIsNumField(c.f) && val !== '' && val != null && !isNaN(parseFloat(String(val)))
-          ? ` data-fcnum="${escapeHtml(String(val))}" class="fc-range-cell"` : '';
+        const fs = isFrozen(ci) ? `class="frozen${ci === 0 ? ' frozen-corner' : ''}" style="left:${freezeOffsets[ci] || 0}px;z-index:${ci === 0 ? 9 : 8};min-width:${c.edit ? 74 : 90}px"` : '';
+        // v298：框选求和用原始值（百分比字段显示值已带 %，不能用显示值求和）
+        const rawVal = row[c.f] ?? '';
+        const numAttr = fcIsNumField(c.f) && rawVal !== '' && rawVal != null && !isNaN(parseFloat(String(rawVal)))
+          ? ` data-fcnum="${escapeHtml(String(rawVal))}" class="fc-range-cell"` : '';
         if (c.click === 'sku') {
-          html += `<td ${fs}><span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
+          // v298：SKU 前打标——负利润 / 高售后
+          let tags = '';
+          if (fcNegativeProfit(row)) tags += '<span class="fc-tag fc-tag-profit">负利润</span>';
+          if (fcHighAfterSales(row)) tags += '<span class="fc-tag fc-tag-after">高售后</span>';
+          html += `<td ${fs}>${tags}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
         } else if (c.edit) {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
           const cellCls = edited ? 'editable fc-edited' : 'editable';
@@ -7932,7 +8005,7 @@ const ForecastUI = {
     if (!row) return;
     this.editing = true;
     const oldVal = fcCellDisplay(field, row[field] ?? '');
-    const isNum = FUTURE_MONTHS.includes(field.replace(/^p/, '')) || ['afterSalesRate','estSales'].includes(field);
+    const isNum = FUTURE_MONTHS.includes(field.replace(/^p/, '')) || ['afterSalesRate','estSales','shipTotal'].includes(field);
     cell.innerHTML = `<input class="edit-input" type="${isNum ? 'number' : 'text'}" value="${escapeHtml(oldVal)}" style="width:100%;min-width:70px">`;
     const input = cell.querySelector('input');
     input.focus(); input.select();
@@ -7976,7 +8049,7 @@ const ForecastUI = {
     const attrs = [
       ['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country],
       ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales],
-      ['货品ID', row.goodsId], ['显示名称', row.displayName], ['大类', row.bigCategory],
+      ['货品ID', row.goodsId], ['品类', row.displayName], ['大类', row.bigCategory],
       ['新品标记', row.isNewProduct], ['是否偏仓', row.isBiasWarehouse], ['采购员', row.priorityBuyer],
     ];
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
@@ -8072,7 +8145,8 @@ const ForecastUI = {
 const FORECAST_MULTI_FILTERS = [
   { col: 'platform', prop: 'platformFilter', field: 'platform', label: '平台' },
   { col: 'channel', prop: 'channelFilter', field: 'channel', label: '渠道' },
-  { col: 'name', prop: 'nameFilter', field: 'displayName', label: '显示名称' },
+  { col: 'goods-id', prop: 'goodsIdFilter', field: 'goodsId', label: '货品ID' },
+  { col: 'name', prop: 'nameFilter', field: 'displayName', label: '品类' },
   { col: 'big-category', prop: 'bigCategoryFilter', field: 'bigCategory', label: '大类' },
   { col: 'status', prop: 'statusFilter', field: 'salesStatus', label: '销售状态' },
 ];
@@ -8184,6 +8258,13 @@ function clearAllFilterDomInputs() {
   // 预测看板 SKU 搜索框复位
   const fcSearch = document.getElementById('forecast-search-sku');
   if (fcSearch) fcSearch.value = '';
+  // v298：预测标签筛选复位
+  if (typeof ForecastUI !== 'undefined' && ForecastUI.clearTagFilters) {
+    ForecastUI.tagFilter = { profit: false, after: false };
+    const bp = document.getElementById('fc-tag-profit'), ba = document.getElementById('fc-tag-after');
+    if (bp) bp.classList.remove('active');
+    if (ba) ba.classList.remove('active');
+  }
   // 数值筛选面板：关闭、清空输入、op 复位为 all
   document.querySelectorAll('.excel-filter-panel').forEach(p => p.style.display = 'none');
   ['purchase', 'plan', 'op'].forEach(prefix => {

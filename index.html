@@ -24,13 +24,13 @@
   </script>
   <!-- v292 并行预取：下面串行加载器按依赖顺序执行(保证 CONFIG/APP_SUPABASE 就绪)，但下载提前并行开始，省掉 208KB supabase 阻塞 app.js 的串行等待 -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/supabase.min.js?v=20261221v297">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/lz-string.min.js?v=20261221v297">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/config.js?v=20261221v297">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/sync_config.js?v=20261221v297">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/app.js?v=20261221v297">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/style.css?v=20261221v297"
-        onerror="this.onerror=null;this.href='style.css?v=20261221v297'">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/supabase.min.js?v=20261221v298">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/lz-string.min.js?v=20261221v298">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/config.js?v=20261221v298">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/sync_config.js?v=20261221v298">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/app.js?v=20261221v298">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@865c763/style.css?v=20261221v298"
+        onerror="this.onerror=null;this.href='style.css?v=20261221v298'">
   <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
        提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
   <script>
@@ -571,7 +571,9 @@
           <button type="button" class="search-clear" onclick="ForecastUI.clearSkuFilter()" title="清除">×</button>
         </div>
         <button type="button" class="btn-sm" onclick="openSkuBatchModal('ForecastUI')" title="批量粘贴 SKU 搜索">📋 批量搜索</button>
-        <button type="button" class="btn-sm" onclick="ForecastUI.clearAllMultiFilters(); ForecastUI.renderTable()" title="清除表头筛选">清除筛选</button>
+        <button type="button" id="fc-tag-profit" class="btn-sm fc-tag-btn" onclick="ForecastUI.toggleTagFilter('profit')" title="仅看预估利润率为负的行">🔴 负利润</button>
+        <button type="button" id="fc-tag-after" class="btn-sm fc-tag-btn" onclick="ForecastUI.toggleTagFilter('after')" title="仅看高售后的行">🟠 高售后</button>
+        <button type="button" class="btn-sm" onclick="ForecastUI.clearAllMultiFilters(); ForecastUI.clearTagFilters(); ForecastUI.renderTable()" title="清除全部筛选">清除筛选</button>
         <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
           <span style="font-size:12px;color:var(--text-muted)">列视图：</span>
           <button type="button" id="forecast-mode-core" class="btn-sm" onclick="ForecastUI.setViewMode('core')">精简</button>
@@ -599,7 +601,7 @@
   <!-- v291 串行 CDN 加载器：优先 jsDelivr(快20倍)，失败回退本站；按依赖顺序加载保证 CONFIG/APP_SUPABASE 就绪 -->
   <script>
   (function(){
-    var V = '20261221v297';
+    var V = '20261221v298';
     var CDN = window.__CDN_BASE;
     var queue = ['supabase.min.js','lz-string.min.js','config.js','sync_config.js','app.js'];
     function loadOne(file, done){

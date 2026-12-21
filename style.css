@@ -558,6 +558,13 @@ th:hover .col-filter-btn, .col-filter-btn:hover, .col-filter-btn.col-filter-acti
 body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 /* SKU 弹窗历史表格支持框选 */
 .fc-hist-grid { user-select: none; -webkit-user-select: none; }
+/* ===== v298 打标 + 标签筛选按钮 ===== */
+.fc-tag { display: inline-block; font-size: 11px; line-height: 1.4; padding: 1px 5px; border-radius: 4px; margin-right: 4px; font-weight: 700; white-space: nowrap; vertical-align: 1px; }
+.fc-tag-profit { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+.fc-tag-after { background: #ffedd5; color: #c2410c; border: 1px solid #fdba74; }
+.fc-tag-btn.active { background: #1e293b; color: #fff; border-color: #1e293b; }
+#fc-tag-profit.active { background: #b91c1c; border-color: #b91c1c; }
+#fc-tag-after.active { background: #c2410c; border-color: #c2410c; }
 /* 计划/运营页表格由内容撑开高度，避免行被拉伸、下方留白 */
 #screen-operation .data-table,
 #screen-plan .data-table { height: fit-content; }
