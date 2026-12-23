@@ -9,7 +9,7 @@
   <title>供应链协同管理系统</title>
   <!-- v291 提速：静态资源改从 jsDelivr 国内节点加载（实测比 GitHub Pages 直连快 20 倍），失败自动回退本站。 -->
   <script>
-    window.__CDN_BASE = 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@6781caa/';
+    window.__CDN_BASE = 'https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ab7d6e3/';
     // 生成 <script>/<link>：优先 jsDelivr，onerror 回退到本站 GitHub Pages
     window.__cdnScript = function(file, version){
       var s = document.createElement('script');
@@ -24,13 +24,13 @@
   </script>
   <!-- v292 并行预取：下面串行加载器按依赖顺序执行(保证 CONFIG/APP_SUPABASE 就绪)，但下载提前并行开始，省掉 208KB supabase 阻塞 app.js 的串行等待 -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@6781caa/supabase.min.js?v=20261221v309">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@6781caa/lz-string.min.js?v=20261221v309">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@6781caa/config.js?v=20261221v309">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@6781caa/sync_config.js?v=20261221v309">
-  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@6781caa/app.js?v=20261221v309">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@6781caa/style.css?v=20261221v309"
-        onerror="this.onerror=null;this.href='style.css?v=20261221v309'">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ab7d6e3/supabase.min.js?v=20261221v310">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ab7d6e3/lz-string.min.js?v=20261221v310">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ab7d6e3/config.js?v=20261221v310">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ab7d6e3/sync_config.js?v=20261221v310">
+  <link rel="preload" as="script" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ab7d6e3/app.js?v=20261221v310">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/zkqt/sku-manager-v2@ab7d6e3/style.css?v=20261221v310"
+        onerror="this.onerror=null;this.href='style.css?v=20261221v310'">
   <!-- v292 删除冗余缓存：不再注册 Service Worker，并主动注销旧版 SW + 清空其缓存，避免旧缓存污染新版本。
        提速改由「本地名单零等待登录 + jsDelivr CDN + ?v= 版本戳」承担，机制更简单可靠。 -->
   <script>
@@ -227,6 +227,12 @@
             </label>
             <span class="upload-status" id="status-platform6"></span>
             <button type="button" class="btn-sm" style="margin-top:8px;background:#dc3545;color:#fff;border-color:#dc3545" onclick="AdminUI.clearUploadData('platform6')" title="清空云端 6 平台表（不可恢复，清空后需重新上传）">🗑️ 清空 6 平台表</button>
+          </div>
+          <div class="upload-zone" data-filetype="year_end_qty">
+            <h3>🎯 年底备货量（管理员上传 · 预测看板公式建议扣减项）</h3>
+            <p class="upload-desc">按「渠道SKU/SKU + 年底备货量」上传 Excel，独立云端表，重传预测主表或 6 平台表不会冲掉。预测看板「公式建议」= 按上架/断货日期折算的 2701–2707 预估之和 − 年底备货量；正数备注「加单」，负数备注「暂缓，有呆滞风险」。</p>
+            <button type="button" class="btn-primary btn-sm" style="margin-top:8px" onclick="AdminUI.openYearEndQtyModal()" title="打开年底备货量上传窗口（上传/查看/清空）">📥 年底备货量窗口</button>
+            <span class="upload-status" id="status-year_end_qty"></span>
           </div>
           <div class="upload-zone" data-filetype="delivery">
             <h3>📦 12月发货与采购交付明细（管理员上传，同步云端）</h3>
@@ -614,7 +620,7 @@
   <!-- v291 串行 CDN 加载器：优先 jsDelivr(快20倍)，失败回退本站；按依赖顺序加载保证 CONFIG/APP_SUPABASE 就绪 -->
   <script>
   (function(){
-    var V = '20261221v309';
+    var V = '20261221v310';
     var CDN = window.__CDN_BASE;
     var queue = ['supabase.min.js','lz-string.min.js','config.js','sync_config.js','app.js'];
     function loadOne(file, done){
