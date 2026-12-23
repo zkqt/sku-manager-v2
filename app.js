@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v309';
+const APP_CODE_VERSION = '20261221v310';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -668,6 +668,7 @@ const SYNC_TYPES = [
   { key: 'ns_stock', label: 'NS订单和供应商库存差异（云端同步）' },
   { key: 'forecast', label: '预测主表（云端同步·运营在线编辑自动保存）' },
   { key: 'platform6', label: '6平台表（属性/历史/财务/库存字段，云端同步·整表覆盖）' },
+  { key: 'year_end_qty', label: '年底备货量（管理员上传·公式建议扣减项）', hidden: true },
   { key: 'delivery', label: '发货明细（可云端同步）', defaultOff: true },
   { key: 'supplier', label: '供应商追踪' },
   { key: 'cancel', label: '取消/退货' },
@@ -1407,7 +1408,7 @@ const Sync = {
     if (isAdmin) {
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent });
     } else {
-      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'supplier', 'cancel', 'replenish'];
+      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'supplier', 'cancel', 'replenish'];
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, only: critical });
     }
     hideGlobalLoading();
@@ -1865,7 +1866,7 @@ const Store = {
 
   clearAll() {
     this._memCache.clear();
-    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
+    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
       localStorage.removeItem(this._key('data_' + t));
     });
     localStorage.removeItem(this._key('personnel'));
@@ -2301,6 +2302,7 @@ const ExcelParser = {
       case 'est_sales': mapped = this.mapEstSales(bestResult.data); break;
       case 'forecast': mapped = this.mapForecast(bestResult.data); break;
       case 'platform6': mapped = this.mapPlatform6(bestResult.data); break;
+      case 'year_end_qty': mapped = this.mapYearEndQty(bestResult.data); break;
       case 'delivery': mapped = this.mapDelivery(bestResult.data); break;
       case 'goods': mapped = this.mapGoods(bestResult.data); break;
       default: mapped = bestResult.data; break;
@@ -2634,6 +2636,32 @@ const ExcelParser = {
     });
   },
 
+  // --- v310：年底备货量（管理员上传）——按六键聚合，缺六键时按 SKU 兜底匹配 ---
+  mapYearEndQty(data) {
+    const map = new Map();
+    (data || []).forEach(obj => {
+      const get = (kws) => this.getField(obj, kws);
+      const sku = get(['渠道sku', 'sku', '渠道SKU']);
+      const qtyRaw = get(['年底备货量', '年底备货数量', '备货量', '数量']);
+      if (sku === '' || sku == null || qtyRaw === '' || qtyRaw == null) return;
+      const n = parseFloat(String(qtyRaw).replace(/,/g, ''));
+      if (isNaN(n)) return;
+      const channel = get(['渠道']), isFba = get(['是否fba', 'fba']), isCombo = get(['是否组合', '组合']),
+        isPo = get(['是否po产品', '是否po', 'po']), country = get(['国家', '目的国家']);
+      const row = {
+        channel: channel || '', channelSku: sku, isFba: isFba || '', isCombo: isCombo || '',
+        isPo: isPo || '', country: country || '', qty: n,
+      };
+      row._key = forecastKey(row);
+      row._skuKey = normalizeText(String(sku));
+      const k = row._key;
+      const prev = map.get(k);
+      if (prev) prev.qty = Math.round((prev.qty + n) * 10) / 10;
+      else map.set(k, row);
+    });
+    return [...map.values()];
+  },
+
   // --- 发货交付明细 ---
   mapDelivery(data) {
     debugLog('[mapDelivery] 输入' + data.length + '行');
@@ -2950,6 +2978,7 @@ const OVERWRITE_KEYFN = {
   // 预测工作台三表：统一用「渠道+SKU+FBA+组合+PO+国家」五键匹配（与 salesKey 同口径）
   forecast: (r) => forecastKey(r),
   platform6: (r) => forecastKey(r),
+  year_end_qty: (r) => forecastKey(r),
 };
 
 // 预测工作台统一主键：渠道 + 渠道SKU + 是否FBA + 是否组合 + 是否PO + 国家
@@ -2989,11 +3018,73 @@ function aggregateForecastRows(rows) {
   return [...map.values()];
 }
 
+// ===== v310：年底备货量公式（公式建议 / 公式备注）=====
+// 可售天数 = (海外仓总库存(T-2) + 在途(T-2)) / (公司级别销量 / 30)
+// 公司级别销量 = 加权月销(T-2)*0.6 + 正常库存月销(T)*0.4（与 SKU 详情弹窗同口径）
+// 断货日期 = 上传6平台表日期 + 可售天数；上架日期 = 可售天数<30 ? 上传日期+60 : 断货日期
+// 断货日期在上架日期之后(含相等)：求和 2701–2707；否则从上架日期所在月开始、首月按剩余天数折算，求和到 2707
+// 公式建议 = 该和 - 管理员上传的年底备货量；正数 => 加单，负数 => 暂缓，有呆滞风险
+function fcNum(v) {
+  if (v === '' || v == null) return NaN;
+  const s = String(v).replace(/,/g, '').replace(/%/g, '').trim();
+  return s === '' ? NaN : parseFloat(s);
+}
+function fcLocalDate(ts) {
+  if (!ts) return null;
+  const d = new Date(ts);
+  return isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+function fcAddDays(date, days) {
+  const d = new Date(date.getTime());
+  d.setDate(d.getDate() + Math.floor(days));
+  return d;
+}
+function fcYearEndFormula(row, uploadDate, yearEndQty) {
+  const ws = fcNum(row.weightedSales), ms = fcNum(row.monthlySales);
+  const companySales = (isNaN(ws) ? 0 : ws) * 0.6 + (isNaN(ms) ? 0 : ms) * 0.4;
+  const ov = fcNum(row.overseasTotal), it = fcNum(row.inTransit);
+  if (!uploadDate || !(companySales > 0) || isNaN(ov) || isNaN(it)) return { suggest: '', note: '' };
+  const availableDays = ((isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it)) / (companySales / 30);
+  const stockoutDate = fcAddDays(uploadDate, availableDays);
+  const onShelfDate = availableDays < 30 ? fcAddDays(uploadDate, 60) : stockoutDate;
+  let forecastSum = 0;
+  const endIdx = FUTURE_MONTHS.indexOf('2707');
+  if (stockoutDate >= onShelfDate) {
+    for (let i = 0; i <= endIdx; i++) {
+      const v = fcNum(row['p' + FUTURE_MONTHS[i]]);
+      if (!isNaN(v)) forecastSum += v;
+    }
+  } else {
+    const y = onShelfDate.getFullYear(), m = onShelfDate.getMonth() + 1;
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const remainDays = daysInMonth - onShelfDate.getDate() + 1;
+    const startIdx = FUTURE_MONTHS.indexOf(String(y).slice(2) + String(m).padStart(2, '0'));
+    for (let i = Math.max(0, startIdx); i <= endIdx; i++) {
+      const v = fcNum(row['p' + FUTURE_MONTHS[i]]);
+      if (isNaN(v)) continue;
+      forecastSum += (i === startIdx) ? v / daysInMonth * remainDays : v;
+    }
+  }
+  const qty = fcNum(yearEndQty);
+  const suggest = Math.round((forecastSum - (isNaN(qty) ? 0 : qty)) * 10) / 10;
+  const note = suggest > 0 ? '加单' : (suggest < 0 ? '暂缓，有呆滞风险' : '');
+  return { suggest, note, availableDays, stockoutDate, onShelfDate };
+}
+
 // 预测主表投影：与 6平台表合并成最终展示行（主表为底，补表只填空缺，不覆盖运营编辑）
 function buildForecastRows() {
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
   const p6Map = new Map(p6.map(r => [forecastKey(r), r]));
+  // v310：管理员上传的年底备货量（优先六键精确匹配，缺键时按 SKU 兜底）
+  const yeRows = Store.getData('year_end_qty') || [];
+  const yeByKey = new Map(), yeBySku = new Map();
+  yeRows.forEach(r => {
+    yeByKey.set(r._key || forecastKey(r), fcNum(r.qty) || 0);
+    const sk = r._skuKey || normalizeText(String(r.channelSku || ''));
+    if (sk) yeBySku.set(sk, (yeBySku.get(sk) || 0) + (fcNum(r.qty) || 0));
+  });
+  const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
   const out = [];
   main.forEach(r => {
     const k = forecastKey(r);
@@ -3008,6 +3099,11 @@ function buildForecastRows() {
       Object.keys(r._edited).forEach(f => { merged[f] = r._edited[f]; });
     }
     merged._key = k;
+    // v310：公式建议 / 公式备注（实时按当前 6平台表上传日期 + 运营在线预估值计算）
+    const yeQty = yeByKey.has(k) ? yeByKey.get(k) : (yeBySku.get(normalizeText(String(r.channelSku || ''))) || 0);
+    const fc = fcYearEndFormula(merged, uploadDate, yeQty);
+    merged.fcFormulaSuggest = fc.suggest;
+    merged.fcFormulaNote = fc.note;
     out.push(merged);
   });
   return out;
@@ -4939,6 +5035,62 @@ const AdminUI = {
     });
   },
 
+  // v310：管理员「年底备货量」窗口——上传 Excel 独立云端表，预测看板「公式建议」的扣减项
+  openYearEndQtyModal() {
+    const rows = Store.getData('year_end_qty') || [];
+    const ut = (Store.getUpdateTimes() || {}).year_end_qty;
+    const updTxt = ut ? new Date(ut).toLocaleString('zh-CN') : '未上传';
+    const body = `
+      <div style="font-size:13px;line-height:1.7">
+        <p style="margin:0 0 10px">上传含 <strong>渠道SKU（或 SKU）</strong> 与 <strong>年底备货量</strong> 的 Excel；若同时含 渠道 / 是否FBA / 是否组合 / 是否PO产品 / 国家，则按六键精确匹配，否则按 SKU 兜底匹配。重复行自动求和。</p>
+        <p style="margin:0 0 12px;color:var(--text-muted)">当前云端：<strong>${rows.length}</strong> 条　|　上传时间：${escapeHtml(updTxt)}</p>
+        <label class="file-label"><input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleYearEndQtyUpload(this.files[0])"><span class="btn-primary btn-sm">选择并上传 Excel</span></label>
+        <div id="ye-upload-status" style="margin-top:10px;font-size:12px"></div>
+        <div style="margin-top:18px;padding-top:12px;border-top:1px solid var(--border)">
+          <button type="button" class="btn-sm" style="background:#dc3545;color:#fff;border-color:#dc3545" onclick="AdminUI.clearYearEndQty()">🗑️ 清空年底备货量</button>
+          <button type="button" class="btn-sm" style="margin-left:8px" onclick="Modal.close()">关闭</button>
+        </div>
+      </div>`;
+    Modal.show('🎯 年底备货量（管理员上传）', body);
+  },
+  async handleYearEndQtyUpload(file) {
+    if (!file) return;
+    const st = $('#ye-upload-status');
+    if (st) { st.textContent = '正在解析...'; st.style.color = 'var(--text-muted)'; }
+    try {
+      const result = await ExcelParser.parse(file, 'year_end_qty');
+      const rows = result.data || [];
+      if (!rows.length) throw new Error('未识别到「渠道SKU/SKU」和「年底备货量」列，或全部为空');
+      const ok = confirm('⚠️ 本次上传将整表覆盖云端「年底备货量」，共 ' + rows.length + ' 条。\n\n覆盖后预测看板「公式建议」会立即按新数量重算。确定继续吗？');
+      if (!ok) { if (st) st.textContent = '已取消'; return; }
+      await Store.setData('year_end_qty', rows);
+      Store.addHistory({ user: '管理员', role: 'admin', action: '上传年底备货量', detail: rows.length + ' 条（' + file.name + '）' });
+      this.updateDataStatus();
+      try { if (typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); } catch (e) {}
+      showToast('✓ 年底备货量已上传并同步云端（' + rows.length + ' 条）', 'success');
+      this.openYearEndQtyModal();
+    } catch (err) {
+      const msg = (err && (err.message || JSON.stringify(err))) || '未知错误';
+      debugLog('[handleYearEndQtyUpload] ' + msg);
+      if (st) { st.textContent = '上传失败：' + msg; st.style.color = 'var(--danger)'; }
+      showToast('上传失败：' + msg, 'error');
+    }
+  },
+  clearYearEndQty() {
+    const rows = Store.getData('year_end_qty') || [];
+    if (!rows.length) { showToast('当前没有年底备货量数据', 'error'); return; }
+    if (!confirm('⚠️ 确定清空云端「年底备货量」全部 ' + rows.length + ' 条？\n\n清空后「公式建议」将按备货量 0 重算。')) return;
+    Store.setData('year_end_qty', []).then(() => {
+      Store.addHistory({ user: '管理员', role: 'admin', action: '清空年底备货量', detail: '清除 ' + rows.length + ' 条' });
+      this.updateDataStatus();
+      try { if (typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); } catch (e) {}
+      showToast('已清空年底备货量', 'success');
+      this.openYearEndQtyModal();
+    }).catch(err => {
+      showToast('清空失败：' + ((err && err.message) || '未知错误'), 'error');
+    });
+  },
+
   // 重建批次索引：根据当前云端 supplier 数据，为每个采购员重算「本次上传 SKU 集合」(activeKeys)。
   // 解决“重新上传后采购看板仍显示旧 SKU”的问题——当 supplier_meta 里 activeKeys 缺失/损坏时一键修复，
   // 无需再次上传文件。逻辑：对每个 buyer，取 _batchId 最新批次的行集合；若全部无 _batchId，则退化为该 buyer 全量。
@@ -4993,7 +5145,7 @@ const AdminUI = {
   renderUploadSummary() {
     const types = [
       { key: 'sales', label: '销量库存大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
-      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'delivery', label: '发货交付明细' },
+      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'delivery', label: '发货交付明细' },
       { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
       { key: 'replenish', label: '需补订单' },
       { key: 'goods', label: '货品表' },
@@ -5007,7 +5159,7 @@ const AdminUI = {
   },
 
   updateDataStatus() {
-    const total = ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
+    const total = ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
     const lastUpd = Store.getLastUpdateText();
     const el = $('#admin-data-status');
     if (el) el.innerHTML = `共 <strong>${total}</strong> 条　|　<span style="color:var(--text-muted)">最后更新: ${lastUpd}</span>`;
@@ -5019,7 +5171,7 @@ const AdminUI = {
     const u = Store.getUpdateTimes();
     const types = [
       { key: 'sales', label: '销量大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
-      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'delivery', label: '发货交付' },
+      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'delivery', label: '发货交付' },
       { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
       { key: 'replenish', label: '需补订单' },
       { key: 'goods', label: '货品表' },
@@ -5221,7 +5373,7 @@ const AdminUI = {
     this.renderHistory();
     this.updateDataStatus();
     this.renderUploadSummary();
-    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist'].forEach(t => {
+    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist'].forEach(t => {
       const el = $('#status-' + t);
       if (el) { el.textContent = ''; el.className = 'upload-status'; }
     });
@@ -8122,7 +8274,7 @@ const FC_NUM_FIELDS = new Set([
   'shipTotal', 'overseasTotal', 'inTransit', 'domesticStock', 'availableDays', 'availableDaysTransit',
   'augTarget', 'waitContainer', 'loading', 'waitShip', 'shipped', 'deliveryQty', 'remainingDelivery',
   'logisticsPending', 'nextMonthTarget', 'productionCycle', 'moq', 'boxSpec',
-  'cumulativeProfit', 'realProfit', 'forecastProfit', 'domesticOrder', 'afterSalesRate',
+  'cumulativeProfit', 'realProfit', 'forecastProfit', 'domesticOrder', 'afterSalesRate', 'fcFormulaSuggest',
   ...FUTURE_MONTHS.map(m => 'p' + m),
   ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m),
 ]);
@@ -8476,8 +8628,7 @@ const FORECAST_COLS_ALL = [
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
   { f: 'inTransit', l: '在途(T-2)' },
   { f: 'domesticStock', l: '国内实仓库存(T)' },
-  { f: 'availableDays', l: '在库可售天数' },
-  { f: 'availableDaysTransit', l: '在库+在途可售天数' },
+  // v310：按用户要求仅从看板显示删除「在库可售天数 / 在库+在途可售天数」，解析保留
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
@@ -8497,6 +8648,9 @@ const FORECAST_COLS_ALL = [
   { f: 'forecastProfit', l: '预估利润率' },
   { f: 'domesticOrder', l: '未收订单(T)' },
   { f: 'approvalNote', l: '陈总年底备货备注' },
+  // v310：年底备货量公式两列（紧跟陈总年底备货备注后）
+  { f: 'fcFormulaSuggest', l: '公式建议' },
+  { f: 'fcFormulaNote', l: '公式备注' },
   { f: 'afterSalesRate', l: '售后率' },
 ];
 
