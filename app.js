@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v308';
+const APP_CODE_VERSION = '20261221v309';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8763,8 +8763,41 @@ const ForecastUI = {
 
   toggleShipGroup(e) {
     if (e && e.stopPropagation) e.stopPropagation();
+    // v309：展开/收起双保险保留滚动位置——先记旧位置，renderTable 内 setTableHTML 已还原一次，
+    // 这里渲染后再立即 + 下一帧各还原一次，避免点击后浏览器焦点/布局异步把滚动条拉回最左/最上
+    const sc = document.querySelector('#forecast-table .table-scroll');
+    const sl = sc ? sc.scrollLeft : 0, st = sc ? sc.scrollTop : 0;
     this.shipGroupOpen = !this.shipGroupOpen;
     this.renderTable();
+    const restore = () => {
+      const n = document.querySelector('#forecast-table .table-scroll');
+      if (!n) return;
+      n.scrollLeft = Math.min(sl, Math.max(0, n.scrollWidth - n.clientWidth));
+      n.scrollTop = st;
+    };
+    restore();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore);
+  },
+
+  // v309：一键清空「发货总量」——给有值的行写 _edited.shipTotal=''（覆盖底表值，页面显示 —），整表推云端保存
+  clearShipTotal() {
+    const all = Store.getData('forecast') || [];
+    if (!all.length) { showToast('暂无预测数据', 'error'); return; }
+    const curVal = (r) => {
+      if (r._edited && typeof r._edited === 'object' && Object.prototype.hasOwnProperty.call(r._edited, 'shipTotal')) return r._edited.shipTotal;
+      return r.shipTotal;
+    };
+    const hasValRows = all.filter(r => String(curVal(r) ?? '').trim() !== '');
+    if (!hasValRows.length) { showToast('发货总量当前已为空，无需清空', 'info'); return; }
+    if (typeof confirm === 'function' && !confirm(`确认一键清空全部行的「发货总量」？\n当前共 ${all.length} 行，其中 ${hasValRows.length} 行有值，清空后该列全部显示「—」。\n会写入在线修改并同步云端，不可撤销；管理员重新上传预测主表可还原。`)) return;
+    hasValRows.forEach(r => {
+      if (!r._edited || typeof r._edited !== 'object') r._edited = {};
+      r._edited.shipTotal = '';
+    });
+    Store.setData('forecast', all);
+    Store.addHistory({ user: this.userName, role: 'forecast', action: '清空发货总量', detail: `清空 ${hasValRows.length} 行（共 ${all.length} 行）` });
+    showToast(`🧹 已清空发货总量 ${hasValRows.length} 行并同步云端`, 'success');
+    this.refresh();
   },
 
   goToPage(p) { this.currentPage = p; this.renderTable(); },
