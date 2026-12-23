@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v307';
+const APP_CODE_VERSION = '20261221v308';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8733,7 +8733,8 @@ const ForecastUI = {
       html += '</tr>';
     });
     html += '</tbody></table></div>';
-    wrap.innerHTML = html;
+    // v308：保留横向/纵向滚动位置（点分组 ＋/－ 展开收起时不再跳回最左，编辑/筛选重渲染也不跳）
+    setTableHTML(wrap, html);
     this.applyFrozenOffsets();
     const pg = $('#forecast-pagination');
     if (pg) renderPagination('forecast-pagination', data.length, this.currentPage, 'ForecastUI.goToPage');
