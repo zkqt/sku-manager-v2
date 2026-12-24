@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v324';
+const APP_CODE_VERSION = '20261224v325';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9495,13 +9495,13 @@ const ForecastUI = {
     const warn = coef.fallback
       ? `<span class="fc-predict-warn">大类「${escapeHtml(coef.cat || '空')}」在 ${coef.group} 区没有，按「其他」系数</span>`
       : `取系数：${coef.group} · ${escapeHtml(coef.usedKey)}`;
-    // v303：撤回按钮——仅当本次会话里对此行点过「填入在线表」时才可点，点后把 2701–2712 恢复为填入前的值
+    // v303/v325：撤回按钮——仅当本次会话里对此行点过「填入在线表」或「恢复默认」时才可点，点后把 2701–2712 恢复为上次修改前的值
     const undo = (this._predictUndo && this._predictUndo.key === s.key) ? this._predictUndo : null;
     const undoAt = undo ? new Date(undo.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
     const undoHint = undo
-      ? `<div class="fc-predict-undo-hint">🕘 已于 ${escapeHtml(undoAt)} 填入在线表，可点「撤回在线表修改」把本行 2701–2712 恢复为填入前的值。</div>`
+      ? `<div class="fc-predict-undo-hint">🕘 已于 ${escapeHtml(undoAt)} 修改在线表，可点「撤回在线表修改」把本行 2701–2712 恢复为修改前的值。</div>`
       : '';
-    const undoBtn = `<button class="btn-sm fc-predict-undo" onclick="ForecastUI.undoPredictApply()" title="${undo ? `把在线表本行 2701–2712 恢复为 ${escapeHtml(undoAt)} 填入前的值（其他列不受影响）` : '还没有可撤回的填入记录：先点「填入在线表」，之后可在这里撤回'}"${undo ? '' : ' disabled'}>↩ 撤回在线表修改</button>`;
+    const undoBtn = `<button class="btn-sm fc-predict-undo" onclick="ForecastUI.undoPredictApply()" title="${undo ? `把在线表本行 2701–2712 恢复为 ${escapeHtml(undoAt)} 修改前的值（其他列不受影响）` : '还没有可撤回的在线表修改：先点「填入在线表」或「恢复默认」，之后可在这里撤回'}"${undo ? '' : ' disabled'}>↩ 撤回在线表修改</button>`;
     const body = `
       <div class="fc-predict-head">
         <strong>${escapeHtml(row.channelSku || '-')}</strong>
@@ -9512,7 +9512,7 @@ const ForecastUI = {
       <p class="fc-predict-note">默认值：2612 = ROUND(2611 历史销量 × 当月系数, 0)，之后每月 = ROUND(上月值 × 当月系数, 0)。运营可改任意月份数值，后面的月份会自动按公式重算；确认后点「填入在线表」写回本行 2701–2712（自动保存云端）。</p>
       ${undoHint}
       <div class="fc-predict-actions">
-        <button class="btn-sm" onclick="ForecastUI.resetPredictDefaults()">恢复默认</button>
+        <button class="btn-sm" onclick="ForecastUI.resetPredictDefaults()" title="把在线表本行 2701–2712 恢复为管理员上传值（运营修改前），预测工具里的系数推算值不变">恢复默认</button>
         ${undoBtn}
         <button class="btn-sm" onclick="Modal.close()">关闭</button>
         <button class="btn-primary btn-sm" onclick="ForecastUI.applyPredictToRow()">✓ 填入在线表 2701–2712</button>
@@ -9537,11 +9537,36 @@ const ForecastUI = {
     }
   },
 
+  // v325：「恢复默认」= 把在线表本行 2701–2712 恢复成管理员上传值（清掉运营对这些月份的 _edited 并推云），
+  // 只动这 12 个月，预测备注/发货总量等其他列与预测工具里的系数推算值都不动。
   resetPredictDefaults() {
+    if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
     const s = this._predict;
     if (!s) return;
-    s.values = fcPredictDefaults(s.row, s.coef);
-    this.renderPredictModal();
+    const all = Store.getData('forecast') || [];
+    const k = s.row._key != null ? s.row._key : forecastKey(s.row);
+    const idx = all.findIndex(r => forecastKey(r) === k);
+    if (idx === -1) { showToast('未找到原始行，恢复失败', 'error'); return; }
+    const ed = all[idx]._edited;
+    const prev = {};
+    let changed = 0;
+    if (ed && typeof ed === 'object') {
+      FUTURE_MONTHS.forEach(m => {
+        const f = 'p' + m;
+        if (Object.prototype.hasOwnProperty.call(ed, f)) { prev[f] = ed[f]; delete ed[f]; changed++; }
+      });
+      if (!Object.keys(ed).length) delete all[idx]._edited;
+    }
+    if (!changed) { showToast('在线表 2701–2712 已是管理员上传值', 'info'); return; }
+    // 留一份恢复前快照，使「↩ 撤回在线表修改」也能撤回这次恢复
+    if (!(this._predictUndo && this._predictUndo.key === k)) {
+      this._predictUndo = { key: k, sku: s.row.channelSku || '', prev, at: Date.now() };
+    }
+    Store.setData('forecast', all);
+    Store.addHistory({ user: this.userName, role: 'forecast', action: '恢复上传值', detail: `${s.row.channelSku || ''}: 在线表 2701–2712 恢复为管理员上传值（${changed} 个月）` });
+    showToast(`✓ 在线表 2701–2712 已恢复为管理员上传值（${changed} 个月），预测工具推算值不变`, 'success');
+    this.refresh();
+    this.renderPredictModal(); // 保持弹窗，系数推算值原样，撤回按钮可用
   },
 
   // 一键把工具里的 2701–2712 填入在线表本行（写 _edited，自动同步云端）；v303 填入前快照旧值供「撤回在线表修改」
@@ -9597,9 +9622,9 @@ const ForecastUI = {
     });
     if (!Object.keys(row._edited).length) delete row._edited; // 没有其他在线修改时保持行结构干净
     Store.setData('forecast', all);
-    Store.addHistory({ user: this.userName, role: 'forecast', action: '预测撤回', detail: `${u.sku || ''}: 撤回在线表填入，2701–2712 恢复为填入前` });
+    Store.addHistory({ user: this.userName, role: 'forecast', action: '预测撤回', detail: `${u.sku || ''}: 撤回在线表修改，2701–2712 恢复为修改前` });
     this._predictUndo = null;
-    showToast('↩ 已撤回：在线表 2701–2712 已恢复为填入前的值', 'success');
+    showToast('↩ 已撤回：在线表 2701–2712 已恢复为修改前的值', 'success');
     this.refresh();
     if (this._predict) this.renderPredictModal();
   },
