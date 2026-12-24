@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v316';
+const APP_CODE_VERSION = '20261224v317';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1078,21 +1078,23 @@ const Sync = {
     if (type === 'personnel') {
       // 按时间戳判断：云端更新才覆盖本地，避免旧快照回退手动修改
       applyPersonnelFromRemote(payload, updatedAt);
+      return true;
     }
-    else if (type === 'update_times') Store.mergeUpdateTimes(payload || {});
-    else if (type === 'nags') Store.mergeNags(payload || {});
-    else if (type === 'purchase_pwd') Store.mergePurchasePassword(payload || {});
+    else if (type === 'update_times') { Store.mergeUpdateTimes(payload || {}); return true; }
+    else if (type === 'nags') { Store.mergeNags(payload || {}); return true; }
+    else if (type === 'purchase_pwd') { Store.mergePurchasePassword(payload || {}); return true; }
     else {
       let payloadToSave = payload || [];
       // 云端拉取的 supplier/delivery 也可能带脏渠道值，写入前清洗
       if ((type === 'supplier' || type === 'delivery') && Array.isArray(payloadToSave)) {
         payloadToSave = payloadToSave.map(r => ({ ...r, channel: cleanChannelName(r.channel) }));
       }
-      Store._set('data_' + type, payloadToSave);
-      if (type === 'delivery_first' && payloadToSave && payloadToSave.length) {
+      const ok = Store._set('data_' + type, payloadToSave);
+      if (ok && type === 'delivery_first' && payloadToSave && payloadToSave.length) {
         Store.setDeliveryFirst(DeliveryMatcher.snapshot(payload));
       }
       // 注意：不要在拉取时调用 _touchUpdate(type)，否则会把“上传日期”覆盖成“拉取当天”。
+      return ok;
     }
   },
 
@@ -1130,8 +1132,15 @@ const Sync = {
 
       // 1. 先跳过未变化的表：以“本机已拉取/推送过的云端时间戳”为准（精确等于才跳过），
       //    update_times 的本地值仅作兜底（老版本兼容）
+      // v317：本地数据表为空时强制重拉，避免“本地写入失败但时间戳已标记”导致永久显示暂无数据
       const pullTimes = this._getPullTimes();
+      const localEmpty = (t) => {
+        if (['personnel', 'update_times', 'nags', 'purchase_pwd'].includes(t)) return false;
+        const d = Store.getData(t);
+        return !d || (Array.isArray(d) && d.length === 0);
+      };
       const todo = rowsToPull.filter(r => {
+        if (localEmpty(r.type)) return true;
         const remoteTs = r.updated_at;
         const pulledTs = pullTimes[r.type];
         if (remoteTs && pulledTs && new Date(remoteTs).getTime() <= new Date(pulledTs).getTime()) {
@@ -1162,12 +1171,18 @@ const Sync = {
         });
       }));
 
-      // 3. 统一写回 Store
+      // 3. 统一写回 Store；只有真正写成功才记 pulled 时间戳，避免下次刷新被跳过
+      let writeFailed = 0;
       for (const item of results) {
         if (!item) continue;
-        if (item.payload != null) this._applyPullPayload(item.type, item.payload, item.updatedAt);
+        const ok = item.payload != null ? this._applyPullPayload(item.type, item.payload, item.updatedAt) : true;
+        if (ok === false) { writeFailed++; continue; }
         // 记录“本机已拉取到该云端版本”，下次刷新未变化就不再下载
         this._markPulled(item.type, item.updatedAt);
+      }
+      if (writeFailed) {
+        showToast('有 ' + writeFailed + ' 张表因本地存储空间不足未写入，请清理浏览器缓存后重试', 'error');
+        return false;
       }
 
       debugLog('[Sync] pull 成功，' + rows.length + ' 条清单，实际拉取 ' + results.filter(Boolean).length + ' 个类型');
@@ -1341,7 +1356,7 @@ const Sync = {
         }
         else if (t === 'update_times') Store.mergeUpdateTimes(payload);
         else if (t === 'nags') Store.mergeNags(payload);
-        else Store._set('data_' + t, payload);   // 写本地但不回写，避免循环
+        else if (Store._set('data_' + t, payload) === false) continue;   // 写本地但不回写，避免循环；写失败不标记已拉取
         this._lastUpdated[t] = ts;
         this._markPulled(t, ts);   // 持久化，手动“云端刷新”时可复用、不再重复下载
         changed = true;
@@ -1469,20 +1484,29 @@ const Store = {
     if (k === 'data_supplier' || k === 'data_delivery') {
       this._purchaseVersion = (this._purchaseVersion || 0) + 1;
     }
+    const json = JSON.stringify(v);
+    // 小数据直接存，大数据压缩（阈值 256KB）
+    const useCompress = (typeof LZString !== 'undefined') && (json.length > 256 * 1024);
+    const payload = useCompress ? LZString.compressToUTF16(json) : json;
+    const doWrite = () => localStorage.setItem(this._key(k), payload);
     try {
-      const json = JSON.stringify(v);
-      // 小数据直接存，大数据压缩（阈值 256KB）
-      const useCompress = (typeof LZString !== 'undefined') && (json.length > 256 * 1024);
-      if (useCompress) {
-        const compressed = LZString.compressToUTF16(json);
-        localStorage.setItem(this._key(k), compressed);
-        debugLog('[Store] ' + k + ' 已压缩: ' + (json.length / 1024 / 1024).toFixed(2) + 'MB -> ' + (compressed.length * 2 / 1024 / 1024).toFixed(2) + 'MB');
-      } else {
-        localStorage.setItem(this._key(k), json);
-      }
+      doWrite();
+      if (useCompress) debugLog('[Store] ' + k + ' 已压缩: ' + (json.length / 1024 / 1024).toFixed(2) + 'MB -> ' + (payload.length * 2 / 1024 / 1024).toFixed(2) + 'MB');
+      return true;
     } catch (e) {
-      console.error('[Store] 写入失败:', k, e.message);
-      showToast('存储空间不足：' + k + ' (' + e.message + ')', 'error');
+      // v317：配额不足时先清理已弃用的大缓存（delivery 系列首屏已不再拉取）再重试一次
+      try {
+        ['skuv2_data_delivery', 'skuv2_data_delivery_first', 'skuv2_data_delivery_diff'].forEach(old => {
+          if (this._key(k) !== old) localStorage.removeItem(old);
+        });
+        doWrite();
+        debugLog('[Store] 清理旧 delivery 缓存后写入成功: ' + k);
+        return true;
+      } catch (e2) {
+        console.error('[Store] 写入失败:', k, e2.message);
+        showToast('存储空间不足：' + k + ' (' + e2.message + ')', 'error');
+        return false;
+      }
     }
   },
 
