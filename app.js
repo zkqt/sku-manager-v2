@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v323';
+const APP_CODE_VERSION = '20261224v324';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -275,7 +275,12 @@ const Screen = {
     window.scrollTo(0, 0);
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
-    if (id === 'screen-role') { renderLeaderboard('all'); startRoleAnimation(); }
+    // v324：退出到角色选择页时清空所有筛选/搜索状态，避免换账号继承上一个账号的筛选
+    if (id === 'screen-role') {
+      try { clearAllFilterDomInputs(); } catch (e) {}
+      renderLeaderboard('all');
+      startRoleAnimation();
+    }
     // 切回角色/登录页时恢复登录按钮，避免“正在进入...”卡住
     if (id === 'screen-role' || id === 'screen-name-login') resetLoginButtonState();
     // 记录/清理刷新后恢复状态
@@ -363,7 +368,7 @@ function applySkuBatch(uiName) {
 function clearSkuBatch(uiName) {
   const ui = window[uiName];
   if (ui) ui.skuBatchSet = new Set();
-  const inputIds = { PlanUI: ['plan-search-sku'], OperationUI: ['op-search-sku'], PurchaseUI: ['purchase-search-sku', 'purchase-replenish-search-sku'] }[uiName] || [];
+  const inputIds = { PlanUI: ['plan-search-sku'], OperationUI: ['op-search-sku'], PurchaseUI: ['purchase-search-sku', 'purchase-replenish-search-sku'], ForecastUI: ['forecast-search-sku'] }[uiName] || [];
   inputIds.forEach(id => {
     const el = document.getElementById(id);
     if (el) { el.value = ''; el.placeholder = '🔍 搜索SKU'; }
@@ -8990,8 +8995,9 @@ const FORECAST_COLS_ALL = [
   { f: 'approvalNote', l: '陈总年底备货备注' },
   // v310/v311：剩余年底备货量 + 年底备货量公式两列（紧跟陈总年底备货备注后）
   { f: 'fcYearEndQty', l: '剩余年底备货量', compact: true, minW: 76 },
+  // v324：公式备注（加单 / 暂缓，有呆滞风险 / 不加单…）加入表头多选筛选；公式建议是数值，不做多选
   { f: 'fcFormulaSuggest', l: '公式建议', compact: true, narrow: true, minW: 56 },
-  { f: 'fcFormulaNote', l: '公式备注', compact: true, narrow: true, minW: 92 },
+  { f: 'fcFormulaNote', l: '公式备注', compact: true, narrow: true, minW: 96, filter: 'multi', filterKey: 'formula-note' },
   { f: 'afterSalesRate', l: '售后率' },
 ];
 
@@ -9360,7 +9366,7 @@ const ForecastUI = {
 
   clearSkuFilter() {
     const input = $('#forecast-search-sku');
-    if (input) input.value = '';
+    if (input) { input.value = ''; input.placeholder = '🔍 搜索SKU'; }
     this.skuSearch = ''; this.skuBatchSet = null; this.currentPage = 0;
     this.renderTable();
   },
@@ -9629,6 +9635,8 @@ const FORECAST_MULTI_FILTERS = [
   { col: 'name', prop: 'nameFilter', field: 'displayName', label: '品类' },
   { col: 'big-category', prop: 'bigCategoryFilter', field: 'bigCategory', label: '大类' },
   { col: 'status', prop: 'statusFilter', field: 'salesStatus', label: '销售状态' },
+  // v324：公式备注筛选（数据源为 buildForecastRows() 计算后的值）
+  { col: 'formula-note', prop: 'formulaNoteFilter', field: 'fcFormulaNote', label: '公式备注' },
 ];
 // idPrefix 传 'ForecastUI'：mixin 内部据此拼全局对象名（面板 onclick 用 ForecastUI.clearMultiFilter），
 // 拼面板 id 与 data-header-filter 前缀也统一为 ForecastUI-xxx，与表头渲染保持一致。
@@ -9746,9 +9754,14 @@ function clearAllFilterDomInputs() {
   [PlanUI, OperationUI, PurchaseUI, ForecastUI].forEach(ui => {
     if (ui && ui.clearAllMultiFilters) ui.clearAllMultiFilters();
   });
-  // 预测看板 SKU 搜索框复位
+  // v324：预测看板 SKU 搜索框复位——同时清掉内存里的 skuSearch（原来只清 DOM value，
+  // 导致计划账号搜 SKU 后退出、换运营账号登录仍按旧 skuSearch 过滤，而搜索框是空的）
   const fcSearch = document.getElementById('forecast-search-sku');
-  if (fcSearch) fcSearch.value = '';
+  if (fcSearch) { fcSearch.value = ''; fcSearch.placeholder = '🔍 搜索SKU'; }
+  if (typeof ForecastUI !== 'undefined' && ForecastUI) {
+    ForecastUI.skuSearch = '';
+    ForecastUI.currentPage = 0;
+  }
   // v298：预测标签筛选复位
   if (typeof ForecastUI !== 'undefined' && ForecastUI.clearTagFilters) {
     ForecastUI.tagFilter = { profit: false, after: false };
