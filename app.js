@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v330';
+const APP_CODE_VERSION = '20261224v331';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -4886,7 +4886,7 @@ function openHeaderFilter(btn, uiName, col, event) {
 
   // Excel 数字筛选（9月目标/剩余交付/9月可交数量 等）
   if (typeof ui.toggleFilterPanel === 'function') {
-    const prefix = ({ PlanUI: 'plan', OperationUI: 'op', PurchaseUI: 'purchase' })[uiName] || '';
+    const prefix = ({ PlanUI: 'plan', OperationUI: 'op', PurchaseUI: 'purchase', ForecastUI: 'ForecastUI' })[uiName] || '';
     if (!prefix) { console.warn('[openHeaderFilter] no prefix for', uiName); return; }
     // 自动创建缺失的数值面板（如采购页 202609/09/10目标、9月现货箱单），避免表头筛选点击无反应
     if (typeof ui.ensureFilterPanel === 'function') ui.ensureFilterPanel(col);
@@ -9063,9 +9063,10 @@ const FORECAST_COLS_ALL = [
   { f: 'forecastProfit', l: '预估利润率' },
   { f: 'approvalNote', l: '陈总年底备货备注' },
   // v310/v311：剩余年底备货量 + 年底备货量公式两列（紧跟陈总年底备货备注后）
-  { f: 'fcYearEndQty', l: '剩余年底备货量', compact: true, minW: 76 },
-  // v324：公式备注（加单 / 暂缓，有呆滞风险 / 不加单…）加入表头多选筛选；公式建议是数值，不做多选
-  { f: 'fcFormulaSuggest', l: '公式建议', compact: true, narrow: true, minW: 56 },
+  // v331：剩余年底备货量 / 公式建议 加表头数字筛选（大于/小于/等于/介于）
+  { f: 'fcYearEndQty', l: '剩余年底备货量', compact: true, minW: 76, filter: 'numeric', filterKey: 'year-end-qty' },
+  // v324：公式备注（加单 / 暂缓，有呆滞风险 / 不加单…）加入表头多选筛选；公式建议是数值，走数字筛选
+  { f: 'fcFormulaSuggest', l: '公式建议', compact: true, narrow: true, minW: 56, filter: 'numeric', filterKey: 'formula-suggest' },
   { f: 'fcFormulaNote', l: '公式备注', compact: true, narrow: true, minW: 96, filter: 'multi', filterKey: 'formula-note' },
   { f: 'afterSalesRate', l: '售后率' },
 ];
@@ -9237,7 +9238,22 @@ const ForecastUI = {
     if (this.tagFilter.after) data = data.filter(fcHighAfterSales);
     // v297：表头多选筛选（平台/渠道/显示名称/大类/销售状态）——与运营看板同款
     if (typeof this.applyMultiFilters === 'function') data = this.applyMultiFilters(data);
+    // v331：表头数字筛选（剩余年底备货量 / 公式建议：大于/小于/等于/介于）
+    if (typeof this.applyNumericFilters === 'function') data = this.applyNumericFilters(data);
     return data;
+  },
+
+  // v331：清除全部筛选（多选 + 标签 + 数字）
+  clearAllFilters() {
+    if (typeof this.clearAllNumFilters === 'function') this.clearAllNumFilters();
+    if (typeof this.clearAllMultiFilters === 'function') this.clearAllMultiFilters();
+    this.clearTagFilters();
+  },
+  // v331：数字筛选是否生效（用于表头 ▼ 高亮）
+  _fcNumFilterActive(which) {
+    const def = FORECAST_NUM_FILTERS.find(d => d.col === which);
+    const f = def ? this[def.prop] : null;
+    return !!(f && f.op && f.op !== 'all');
   },
 
   // v298：工具栏标签筛选按钮（可叠加）
@@ -9400,8 +9416,10 @@ const ForecastUI = {
       if (isFrozen(c)) st.push('z-index:11'); // v304：高于普通表头（z-index:10），滚动时冻结列名不被盖
       const attr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''} style="${st.join(';')}"`;
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
-      const filterBtn = (c.filter === 'multi' && c.filterKey)
-        ? `<button type="button" class="col-filter-btn" title="多选筛选" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
+      // v331：多选筛选 / 数字筛选 统一按钮（数字筛选命中时按钮高亮）
+      const filterActive = c.filter === 'numeric' && c.filterKey && this._fcNumFilterActive && this._fcNumFilterActive(c.filterKey);
+      const filterBtn = (c.filter && c.filterKey)
+        ? `<button type="button" class="col-filter-btn${filterActive ? ' col-filter-active' : ''}" title="${c.filter === 'numeric' ? '数字筛选' : '多选筛选'}" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
       if (c.groupCollapsed) {
         html += `<th${attr} title="点击展开 7 列：${escapeHtml(MONTH_NOW)}待装柜/装柜中/待发货/已发货/交付数量/剩余交付/物流未处理"><button type="button" class="fc-group-toggle" onclick="ForecastUI.toggleShipGroup(event)" title="展开分组">＋</button><span class="fc-group-label">${escapeHtml(c.l)}</span></th>`;
       } else {
@@ -9855,6 +9873,18 @@ const FORECAST_MULTI_FILTERS = [
 // idPrefix 传 'ForecastUI'：mixin 内部据此拼全局对象名（面板 onclick 用 ForecastUI.clearMultiFilter），
 // 拼面板 id 与 data-header-filter 前缀也统一为 ForecastUI-xxx，与表头渲染保持一致。
 Object.assign(ForecastUI, headerMultiSelectMixin('ForecastUI', FORECAST_MULTI_FILTERS, 'renderTable'));
+// v331：预测看板表头数字筛选（剩余年底备货量 / 公式建议）——复用与计划/运营同款数值面板
+const FORECAST_NUM_FILTERS = [
+  { col: 'year-end-qty', prop: 'yearEndQtyFilter', field: 'fcYearEndQty' },
+  { col: 'formula-suggest', prop: 'formulaSuggestFilter', field: 'fcFormulaSuggest' },
+];
+Object.assign(ForecastUI, numericFilterMixin('ForecastUI', FORECAST_NUM_FILTERS, 'renderTable'));
+ForecastUI.clearAllNumFilters = function () {
+  FORECAST_NUM_FILTERS.forEach(d => { this[d.prop] = null; });
+  document.querySelectorAll('.excel-filter-panel').forEach(p => {
+    if (p.id && p.id.indexOf('ForecastUI-') === 0) { p.style.display = 'none'; p.dataset.op = 'all'; }
+  });
+};
 // 预测看板数据源是 buildForecastRows()，且非管理员只看自己名下——不能用默认的 Merger.getMergedData()
 ForecastUI._hmGetSourceData = function () {
   let data = buildForecastRows();
@@ -9977,6 +10007,10 @@ function clearAllFilterDomInputs() {
     ForecastUI.currentPage = 0;
   }
   // v298：预测标签筛选复位
+  // v298：预测标签筛选复位
+  if (typeof ForecastUI !== 'undefined' && ForecastUI && ForecastUI.clearAllNumFilters) {
+    ForecastUI.clearAllNumFilters(); // v331：预测数字筛选复位
+  }
   if (typeof ForecastUI !== 'undefined' && ForecastUI.clearTagFilters) {
     ForecastUI.tagFilter = { profit: false, after: false };
     const bp = document.getElementById('fc-tag-profit'), ba = document.getElementById('fc-tag-after');
