@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v334';
+const APP_CODE_VERSION = '20261224v335';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3461,6 +3461,14 @@ function buildForecastRows() {
     }
   });
   // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
+  // v335：运营看板明细（ops_detail）的「最近批次预计到货日期」—— 看板「最近批次上架日期」列用，按 4 键（sku+渠道+组合+国家）匹配
+  const opsMap4 = new Map();
+  (Store.getData('ops_detail') || []).forEach(r => {
+    const k4 = fcFourKey(r);
+    if (!k4 || opsMap4.has(k4)) return;
+    const d = String(r.nextBatchDate || '').trim();
+    if (d) opsMap4.set(k4, d);
+  });
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
   const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
   const out = [];
@@ -3492,10 +3500,11 @@ function buildForecastRows() {
     // v332：海外仓可售天数（只用海外仓总库存算，不含在途）
     merged.fcOverseasDays = (fc.overseasDays != null && isFinite(fc.overseasDays)) ? Math.round(fc.overseasDays * 10) / 10 : '';
     merged.fcStockoutDate = fc.stockoutDateStr || '';
-    // v332：断货日期 / 最近批次上架日期 —— 管理员上传的 6 平台表按 4 键（sku+渠道+是否组合+国家）匹配
-    const p4 = p6Map4.get(fcFourKey(r)) || {};
+    // v332/v335：断货日期=公式算出的 fcStockoutDate（列定义直接用该字段）；最近批次上架日期=运营看板明细「最近批次预计到货日期」，按 4 键匹配，缺则回退 6 平台表
+    const k4 = fcFourKey(r);
+    const p4 = p6Map4.get(k4) || {};
     merged.p6StockoutDate = p4.p6StockoutDate || p.p6StockoutDate || '';
-    merged.p6OnShelfDate = p4.p6OnShelfDate || p.p6OnShelfDate || '';
+    merged.p6OnShelfDate = opsMap4.get(k4) || p4.p6OnShelfDate || p.p6OnShelfDate || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
     const idx = out.length;
@@ -9081,7 +9090,7 @@ const FORECAST_COLS_ALL = [
   { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true },
   { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true },
   { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
-  { f: 'p6StockoutDate', l: '断货日期' },
+  { f: 'fcStockoutDate', l: '断货日期' },
   { f: 'p6OnShelfDate', l: '最近批次上架日期' },
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
