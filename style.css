@@ -757,10 +757,21 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .fc-col-picker-note { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); font-size: 11px; color: var(--text-muted); line-height: 1.5; }
 
 /* ===== v332：SKU 前标签竖排（负利润 / 高售后 / 滞销），不挤占 SKU；弹窗历史 12 列每年一行 ===== */
-.fc-tags-col { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 2px; }
+/* v333：标签与 SKU 同行横排，放不下时 SKU 整体换行（不截断） */
+.fc-sku-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
+.fc-sku-wrap .fc-tag { margin-right: 0; }
+.fc-sku-wrap .stock-link { white-space: nowrap; }
 .fc-tags-col .fc-tag { margin-right: 0; }
 .fc-tag-slow { background: #ede9fe; color: #6d28d9; border: 1px solid #c4b5fd; }
 #fc-tag-slow.active { background: #6d28d9; border-color: #6d28d9; color: #fff; }
 .fc-hist-grid .fc-detail-item { padding: 5px 3px; align-items: center; gap: 1px; }
 .fc-hist-grid .fc-detail-item label { font-size: 10px; }
 .fc-hist-grid .fc-detail-item span { font-size: 12px; word-break: normal; text-align: center; }
+
+
+/* ===== v333：弹窗渠道1 其他平台在线预估（表 + 灰色趋势线） ===== */
+.fc-leg-other { display: inline-block; width: 16px; height: 0; border-top: 2px dashed #94a3b8; }
+.fc-oth-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.fc-oth-tbl th { text-align: left; padding: 6px 8px; background: var(--bg-subtle, #f1f5f9); color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border, #e2e8f0); }
+.fc-oth-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border, #eef2f7); }
+.fc-oth-tbl tr:last-child td { border-bottom: none; }

@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v332';
+const APP_CODE_VERSION = '20261224v333';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9111,7 +9111,33 @@ const FORECAST_COLS_ALL = [
 ];
 
 // v314：SKU 详情弹窗销量趋势图（2025-1 – 2026-12 历史 + 2701–2712 在线实时预估，标历史最高/最低点与数值）
-function fcHistTrendSvg(row) {
+// v333：同一 SKU 同一渠道1 下，其他平台而且其他运营的在线预估（弹窗用；按 平台+运营 合并 2701–2712）
+function fcCh1OtherPlatforms(row, allRows) {
+  if (!row || cleanChannelName(row.channel) !== '渠道1') return [];
+  const sku = normalizeText(String(row.channelSku || ''));
+  if (!sku) return [];
+  const selfPlat = normalizeText(String(row.platform || ''));
+  const selfOp = normalizeText(String(row.opManager || ''));
+  const groups = new Map();
+  (allRows || []).forEach(r => {
+    if (cleanChannelName(r.channel) !== '渠道1') return;
+    if (normalizeText(String(r.channelSku || '')) !== sku) return;
+    if (normalizeText(String(r.platform || '')) === selfPlat) return;
+    if (!fcValidOpName(r.opManager)) return;
+    if (normalizeText(String(r.opManager || '')) === selfOp) return;
+    const key = normalizeText(String(r.platform || '')) + '|' + normalizeText(String(r.opManager || ''));
+    let g = groups.get(key);
+    if (!g) { g = { platform: r.platform || '', opManager: r.opManager || '', vals: {}, has: false }; groups.set(key, g); }
+    FUTURE_MONTHS.forEach(m => {
+      const v = fcNum(r['p' + m]);
+      // 只有真正填了预估（>0）的平台/运营才算「有」，全 0 的不展示
+      if (!isNaN(v)) { g.vals[m] = (g.vals[m] || 0) + v; if (v > 0) g.has = true; }
+    });
+  });
+  return [...groups.values()].filter(g => g.has);
+}
+
+function fcHistTrendSvg(row, otherSeries) {
   const histMonths = HIST2_MONTHS.concat(HIST_MONTHS);
   const futMonths = FUTURE_MONTHS;
   const months = histMonths.concat(futMonths);
@@ -9119,19 +9145,32 @@ function fcHistTrendSvg(row) {
     const n = parseFloat(String(v ?? '').replace(/,/g, ''));
     return isNaN(n) ? null : n;
   };
+  // v333：同 SKU 渠道1 其他平台运营的在线预估（灰虚线）——仅当传入且未来月有值才画
+  const others = (Array.isArray(otherSeries) ? otherSeries : []).filter(s => s && s.vals)
+    .map(s => ({
+      label: s.platform ? (s.platform + (s.opManager ? ' · ' + s.opManager : '')) : (s.label || ''),
+      series: futMonths.map((m, j) => ({ i: histMonths.length + j, m, v: parseV(s.vals[m]) }))
+    }))
+    .filter(s => s.series.some(d => d.v != null));
   const data = months.map((m, i) => ({
     m, i, fut: i >= histMonths.length,
     v: parseV(i < histMonths.length ? row['h' + m] : row['p' + m])
   }));
   const histNums = data.filter(d => !d.fut && d.v != null);
   const futNums = data.filter(d => d.fut && d.v != null);
-  if (!histNums.length && !futNums.length) return '<div class="fc-trend-empty">暂无历史销量及在线预估数据</div>';
-  // 只画到最后一个有预估值的月份，避免右侧大片空白；至少覆盖 24 个历史月
-  const n = Math.max(histMonths.length, futNums.length ? futNums[futNums.length - 1].i + 1 : histMonths.length);
+  if (!histNums.length && !futNums.length && !others.length) return '<div class="fc-trend-empty">暂无历史销量及在线预估数据</div>';
+  // 只画到最后一个有预估值的月份，避免右侧大片空白；至少覆盖 24 个历史月；v333 其他平台预估更远也覆盖
+  const extraLast = others.reduce((mx, s) => {
+    const last = s.series.filter(d => d.v != null).pop();
+    return last ? Math.max(mx, last.i + 1) : mx;
+  }, 0);
+  const n = Math.max(histMonths.length, futNums.length ? futNums[futNums.length - 1].i + 1 : histMonths.length, extraLast);
   const shown = data.slice(0, n);
-  const allNums = shown.filter(d => d.v != null);
-  const maxV = Math.max(...allNums.map(d => d.v));
-  const minV = Math.min(...allNums.map(d => d.v));
+  const allNums = shown.filter(d => d.v != null).map(d => d.v);
+  others.forEach(s => s.series.forEach(d => { if (d.v != null && d.i < n) allNums.push(d.v); }));
+  if (!allNums.length) return '<div class="fc-trend-empty">暂无历史销量及在线预估数据</div>';
+  const maxV = Math.max(...allNums);
+  const minV = Math.min(...allNums);
   const W = 680, H = 162, L = 38, R = 16, T = 24, B = 24;
   const top = maxV > 0 ? maxV * 1.22 : 1;
   const bottom = minV < 0 ? minV * 1.15 : 0;
@@ -9162,7 +9201,10 @@ function fcHistTrendSvg(row) {
     }).join('');
     return areas + lines;
   };
-  const series = drawSeries(histSegs, '#2563eb', 'rgba(37,99,235,0.10)', false, 1.8) +
+  // v333：其他平台预估用灰虚线垫在自己的线下面
+  const otherSvg = others.map(s => drawSeries(toSegs(s.series.filter(d => d.i < n)), '#94a3b8', 'rgba(148,163,184,0.06)', true, 1.6)).join('');
+  const series = otherSvg +
+    drawSeries(histSegs, '#2563eb', 'rgba(37,99,235,0.10)', false, 1.8) +
     drawSeries(futSegs, '#ea580c', 'rgba(234,88,12,0.10)', true, 2);
   const ticks = bottom < 0 ? [bottom, 0, maxV / 2, maxV] : [0, maxV / 2, maxV];
   const grid = ticks.map((v, i) => {
@@ -9183,6 +9225,9 @@ function fcHistTrendSvg(row) {
     const r = d.fut ? 2.8 : 2.2, fill = d.fut ? '#ea580c' : '#2563eb';
     return `<circle cx="${x(d.i).toFixed(1)}" cy="${y(d.v).toFixed(1)}" r="${r}" fill="${fill}" stroke="#fff" stroke-width="1"><title>${d.fut ? '在线预估' : '历史'} ${d.m}：${d.v}</title></circle>`;
   }).join('');
+  // v333：其他平台预估灰点（带平台/运营 tooltip）
+  const otherDots = others.map(s => s.series.filter(d => d.v != null && d.i < n).map(d =>
+    `<circle cx="${x(d.i).toFixed(1)}" cy="${y(d.v).toFixed(1)}" r="2" fill="#94a3b8" stroke="#fff" stroke-width="0.8"><title>${escapeHtml(s.label)} 在线预估 ${d.m}：${d.v}</title></circle>`).join('')).join('');
   // v314/v315：历史最高/最低销量点与数值直接标在图上；最低排除当月（当月未过完，销量不全）
   const peak = histNums.length ? histNums.reduce((a, b) => b.v > a.v ? b : a) : null;
   const curHistMonth = String(M_NOW.year).slice(-2) + MM(M_NOW.month);
@@ -9208,8 +9253,8 @@ function fcHistTrendSvg(row) {
     futSum != null ? `在线预估合计 ${Math.round(futSum * 10) / 10}（${futNums[0].m}–${futNums[futNums.length - 1].m}）` : ''
   ].filter(Boolean).join(' · ');
   return `<div class="fc-trend-wrap">
-    <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span><span class="fc-leg-hint">红点=历史最高 · 绿点=历史最低（不含当月）</span></div>
-    <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${marks}</svg></div>
+    <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span>${others.length ? '<span class="fc-leg-item"><i class="fc-leg-other"></i>其他平台预估（渠道1）</span>' : ''}<span class="fc-leg-hint">红点=历史最高 · 绿点=历史最低（不含当月）</span></div>
+    <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${otherDots}${marks}</svg></div>
     <div class="fc-trend-summary">${escapeHtml(summary)}</div>
   </div>`;
 }
@@ -9496,13 +9541,12 @@ const ForecastUI = {
         if (isFrozen(c)) st.push(`min-width:${c.edit ? 74 : 90}px`, 'z-index:8');
         const tdAttr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''}${st.length ? ` style="${st.join(';')}"` : ''}${isNumCell ? ` data-fcnum="${escapeHtml(String(rawVal))}"` : ''}`;
         if (c.click === 'sku') {
-          // v298/v332：SKU 上方打标——负利润 / 高售后 / 滞销；标签竖排叠放，SKU 单独一行不再被挤掉
+          // v333：标签与 SKU 同一 flex 行（标签在左、SKU 在右），放不下时 SKU 整段换行而不被截断
           const tagList = [];
           if (fcNegativeProfit(row)) tagList.push('<span class="fc-tag fc-tag-profit">负利润</span>');
           if (fcHighAfterSales(row)) tagList.push('<span class="fc-tag fc-tag-after">高售后</span>');
           if (fcSlowMoving(row)) tagList.push('<span class="fc-tag fc-tag-slow">滞销</span>');
-          const tags = tagList.length ? `<div class="fc-tags-col">${tagList.join('')}</div>` : '';
-          html += `<td${tdAttr}>${tags}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
+          html += `<td${tdAttr}><div class="fc-sku-wrap">${tagList.join('')}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></div></td>`;
         } else if (c.edit && !this.isReadOnly) {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
           const cellCls = edited ? 'editable fc-edited' : 'editable';
@@ -9644,8 +9688,11 @@ const ForecastUI = {
 
   // ---- SKU 点击弹窗：关键属性 + 2025/2026 历史（历史不占主表列宽）----
   showSkuDetails(key) {
-    const row = buildForecastRows().find(r => forecastKey(r) === key) || (this.filteredData || []).find(r => r._key === key);
+    const allRows = buildForecastRows();
+    const row = allRows.find(r => forecastKey(r) === key) || (this.filteredData || []).find(r => r._key === key);
     if (!row) return;
+    // v333：同一 SKU + 渠道1 下其他平台（且其他运营）的在线预估（不含本运营）
+    const ch1Others = fcCh1OtherPlatforms(row, allRows);
     // 公司级别销量 = 加权月销(T-2)*0.6 + 正常库存月销(T)*0.4（用户口径），两列来自6平台表。
     const ws = parseFloat(row.weightedSales) || 0, ms = parseFloat(row.monthlySales) || 0;
     const companySales = (ws * 0.6 + ms * 0.4).toFixed(1);
@@ -9678,6 +9725,15 @@ const ForecastUI = {
         const num = (v !== '' && v != null && !isNaN(parseFloat(String(v)))) ? ` data-fcnum="${escapeHtml(String(v))}"` : '';
         return `<div class="fc-detail-item"><label>${m}</label><span${num}>${fieldVal(v)}</span></div>`;
       }).join('') + '</div>';
+    // v333：渠道1 同 SKU 其他平台运营的在线预估（历史销量下面，放平台 / 运营 / 预估合计；没有就不显示）
+    const othHtml = ch1Others.length
+      ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估 <span style="font-size:11px;color:var(--text-muted);font-weight:400">（不含本运营，2701–2712 合计）</span></h4>
+        <table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营</th><th style="text-align:right">在线预估合计</th></tr></thead><tbody>` +
+        ch1Others.map(g => {
+          const total = FUTURE_MONTHS.reduce((s2, m) => s2 + (g.vals[m] || 0), 0);
+          return `<tr><td>${escapeHtml(g.platform || '-')}</td><td>${escapeHtml(g.opManager || '-')}</td><td style="text-align:right;font-variant-numeric:tabular-nums">${Math.round(total * 10) / 10}</td></tr>`;
+        }).join('') + `</tbody></table>`
+      : '';
     const body = `
       <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
         <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
@@ -9686,9 +9742,10 @@ const ForecastUI = {
       <h4 style="margin:0 0 10px;font-size:14px">关键属性</h4>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px">${sixHtml}</div>
       <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12 · 在线实时预估</h4>
-      ${fcHistTrendSvg(row)}
+      ${fcHistTrendSvg(row, ch1Others)}
       ${histHtml}
-      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销(T-2)×0.6+正常库存月销(T)×0.4，历史数据不占主表列宽，在此查看。</p>`;
+      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销(T-2)×0.6+正常库存月销(T)×0.4，历史数据不占主表列宽，在此查看。</p>
+      ${othHtml}`;
     Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
   },
 
