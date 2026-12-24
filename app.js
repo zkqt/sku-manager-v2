@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v322';
+const APP_CODE_VERSION = '20261224v323';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8650,8 +8650,15 @@ const FcRangeSum = {
     const picked = [];
     this.container.querySelectorAll('[data-fcnum]').forEach(cell => {
       const r = cell.getBoundingClientRect();
-      // v298：矩形相交即选中（不再要求中心点落入）——弹窗格子小、拖选更灵敏
-      if (r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom) picked.push(cell);
+      // v323：严格相交（避免矩形边界恰好贴合行/列时误带相邻格）
+      if (!(r.right > left && r.left < right && r.bottom > top && r.top < bottom)) return;
+      // v323：横向滚动时非冻结列会滑到冻结列下方，getBoundingClientRect 仍与选区重叠，
+      // 但视觉上被冻结列遮住；用命中测试只保留最上层可见单元格，避免隐藏格被计入求和
+      const ix = (Math.max(left, r.left) + Math.min(right, r.right)) / 2;
+      const iy = (Math.max(top, r.top) + Math.min(bottom, r.bottom)) / 2;
+      const topEl = document.elementFromPoint(ix, iy);
+      if (!topEl || !cell.contains(topEl)) return;
+      picked.push(cell);
     });
     this.applyPicked(picked);
   },
@@ -9181,6 +9188,8 @@ const ForecastUI = {
   renderTable() {
     const wrap = $('#forecast-table');
     if (!wrap) return;
+    // v323：表格重绘会清掉 .fc-range-sel 高亮，同步隐藏旧求和浮层，避免残留数值与新选区不符
+    if (typeof FcRangeSum !== 'undefined') { FcRangeSum.clearSelection(); FcRangeSum.hideBar(); }
     const data = this.getData();
     this.filteredData = data;
     this.currentPage = Math.min(this.currentPage, Math.max(0, Math.ceil(data.length / PAGE_SIZE) - 1));
