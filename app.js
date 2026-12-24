@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v331';
+const APP_CODE_VERSION = '20261224v332';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -2849,6 +2849,10 @@ const ExcelParser = {
         ),
         approvalNote: get(['陈总年底备货备注', '陈总审批年底备货备注', '年底备货备注']),
         afterSalesRate: get(['售后率']),
+        // v332：库龄大于180库存（滞销打标）+ 断货日期 / 最近批次上架日期（看板新列，按 sku+渠道+是否组合+国家 4 键匹配）
+        aged180Stock: get(['库龄大于180库存(T-2)', '库龄大于180库存']),
+        p6StockoutDate: get(['断货日期', '预计断货日期']),
+        p6OnShelfDate: get(['最近批次上架日期']) || get(['上架日期', '最近上架日期']),
       };
       // 历史销量：2025-1..2025-12 / 2026-1..2026-12（T-2）。用「YYYY-M」表头匹配，兼容原名。
       // v296：空值不写入——多数行只有近几个月有历史值，24 个空字段全存会白白撑大云端体积。
@@ -3326,8 +3330,10 @@ function fcForecastSumOf(row, uploadDate) {
   const stockQty = ((isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it));
   const valid = !!uploadDate && companySales > 0 && !isNaN(ov) && !isNaN(it);
   const availableDays = companySales > 0 ? stockQty / (companySales / 30) : NaN;
+  // v332：海外仓可售天数（只用海外仓总库存算，不含在途）
+  const overseasDays = companySales > 0 && !isNaN(ov) ? (ov || 0) / (companySales / 30) : NaN;
   const stockout = companySales > 0 && !isNaN(ov) && !isNaN(it) && stockQty < companySales;
-  if (!valid) return { valid: false, forecastSum: 0, companySales, stockQty, availableDays, stockout,
+  if (!valid) return { valid: false, forecastSum: 0, companySales, stockQty, availableDays, overseasDays, stockout,
     stockoutDate: null, onShelfDate: null, stockoutDateStr: '' };
   const stockoutDate = fcAddDays(uploadDate, availableDays);
   const onShelfDate = availableDays < 30 ? fcAddDays(uploadDate, 60) : stockoutDate;
@@ -3349,7 +3355,7 @@ function fcForecastSumOf(row, uploadDate) {
       forecastSum += (i === startIdx) ? v / daysInMonth * remainDays : v;
     }
   }
-  return { valid: true, forecastSum, companySales, stockQty, availableDays, stockout,
+  return { valid: true, forecastSum, companySales, stockQty, availableDays, overseasDays, stockout,
     stockoutDate, onShelfDate, stockoutDateStr: fcDateStr(stockoutDate) };
 }
 // v329：原始加单量 → 建议数量与备注（含「已断货不缓发，改分批发」例外）
@@ -3391,7 +3397,7 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
   const qty = fcNum(yearEndQty);
   const raw = Math.round((s.forecastSum - (isNaN(qty) ? 0 : qty)) * 10) / 10;
   const res = fcApplyOrderNote(raw, fcNum(row.moq), fcNum(row.boxSpec), s.stockout);
-  return { ...res, availableDays: s.availableDays, stockoutDate: s.stockoutDate,
+  return { ...res, availableDays: s.availableDays, overseasDays: s.overseasDays, stockoutDate: s.stockoutDate,
     onShelfDate: s.onShelfDate, stockoutDateStr: s.stockoutDateStr, forecastSum: s.forecastSum, raw, stockout: s.stockout };
 }
 
@@ -3427,10 +3433,17 @@ function fcMatchYearEndQty(row, idx) {
   if (chMap.size === 1) return [...chMap.values()][0]; // 仅一条/单一渠道时才按 SKU 兜底
   return chMap.has(ch) ? chMap.get(ch) : 0;             // 多渠道时不跨渠道相加
 }
+// v332：6平台表 4 键（渠道SKU+渠道+是否组合+国家）——断货日期 / 最近批次上架日期匹配用
+function fcFourKey(r) {
+  const n = v => normalizeText(String(v == null ? '' : v));
+  const sku = n(r.channelSku);
+  if (!sku) return '';
+  return [sku, n(r.channel), n(r.isCombo), n(r.country)].join('|');
+}
 function buildForecastRows() {
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
-  const p6Map = new Map(), p6Map6 = new Map();
+  const p6Map = new Map(), p6Map6 = new Map(), p6Map4 = new Map();
   // v321：6平台表按七键（含平台）精确匹配，不再跨平台/跨运营合并人名；
   // 仅当七键未命中（源表独有 10 行左右）才退回六键兜底取属性，并保留单一人名。
   p6.forEach(r => {
@@ -3438,6 +3451,14 @@ function buildForecastRows() {
     if (!p6Map.has(k)) p6Map.set(k, r);
     const k6 = forecastSixKey(r);
     if (!p6Map6.has(k6)) p6Map6.set(k6, r);
+    // v332：4 键索引（同 4 键多平台时取首个非空值），给断货日期 / 最近批次上架日期用
+    const k4 = fcFourKey(r);
+    if (k4) {
+      const rec = p6Map4.get(k4) || { p6StockoutDate: '', p6OnShelfDate: '' };
+      if (!rec.p6StockoutDate && r.p6StockoutDate) rec.p6StockoutDate = r.p6StockoutDate;
+      if (!rec.p6OnShelfDate && r.p6OnShelfDate) rec.p6OnShelfDate = r.p6OnShelfDate;
+      p6Map4.set(k4, rec);
+    }
   });
   // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
@@ -3466,9 +3487,15 @@ function buildForecastRows() {
     const yeQty = fcMatchYearEndQty(r, yeIdx);
     const fc = fcYearEndFormula(merged, uploadDate, yeQty);
     merged.fcYearEndQty = yeQty;
-    // v322：弹窗展示「可售天数」= 公式中实时算出的天数（保留 1 位小数）
+    // v322：可售天数 = 公式中实时算出的天数（海外仓+在途）/（公司级别销量/30），保留 1 位小数
     merged.fcAvailableDays = (fc.availableDays != null && isFinite(fc.availableDays)) ? Math.round(fc.availableDays * 10) / 10 : '';
+    // v332：海外仓可售天数（只用海外仓总库存算，不含在途）
+    merged.fcOverseasDays = (fc.overseasDays != null && isFinite(fc.overseasDays)) ? Math.round(fc.overseasDays * 10) / 10 : '';
     merged.fcStockoutDate = fc.stockoutDateStr || '';
+    // v332：断货日期 / 最近批次上架日期 —— 管理员上传的 6 平台表按 4 键（sku+渠道+是否组合+国家）匹配
+    const p4 = p6Map4.get(fcFourKey(r)) || {};
+    merged.p6StockoutDate = p4.p6StockoutDate || p.p6StockoutDate || '';
+    merged.p6OnShelfDate = p4.p6OnShelfDate || p.p6OnShelfDate || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
     const idx = out.length;
@@ -4075,6 +4102,7 @@ const PLATFORM6_FIELDS = [
   'remainingDelivery', 'logisticsPending', 'nextMonthTarget',
   'productionCycle', 'moq', 'boxSpec', 'cumulativeProfit', 'realProfit', 'forecastProfit',
   'latestGmw', 'domesticOrder', 'approvalNote', 'afterSalesRate',
+  'aged180Stock', 'p6StockoutDate', 'p6OnShelfDate', // v332
 ];
 // 运营可在线编辑的字段（自动保存云端）——2701-2712 + 预测备注 + 覆盖时间节点 + 发货备注
 const FORECAST_EDITABLE = [
@@ -8679,6 +8707,7 @@ const FC_NUM_FIELDS = new Set([
   'augTarget', 'waitContainer', 'loading', 'waitShip', 'shipped', 'deliveryQty', 'remainingDelivery',
   'logisticsPending', 'nextMonthTarget', 'productionCycle', 'moq', 'boxSpec',
   'cumulativeProfit', 'realProfit', 'forecastProfit', 'domesticOrder', 'afterSalesRate', 'fcYearEndQty', 'fcFormulaSuggest',
+  'fcOverseasDays', 'fcAvailableDays', 'aged180Stock',
   ...FUTURE_MONTHS.map(m => 'p' + m),
   ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m),
 ]);
@@ -8940,6 +8969,11 @@ function fcHighAfterSales(row) {
   // 阈值为 0（退件产品）时，只有确有售后率才标，避免空售后率被误标
   return th > 0 ? rate >= th : rate > 0;
 }
+// v332：滞销打标 —— 库龄大于180库存（T-2）有数值（>0）
+function fcSlowMoving(row) {
+  const n = fcNum(row.aged180Stock);
+  return !isNaN(n) && n > 0;
+}
 // 负利润打标：预估利润率为负
 function fcNegativeProfit(row) {
   const n = parseFloat(String(row.forecastProfit ?? '').replace('%', ''));
@@ -8947,7 +8981,7 @@ function fcNegativeProfit(row) {
 }
 // 预测单元格显示值：覆盖时间节点转短日期；利润率/售后率转百分比
 function fcCellDisplay(f, val) {
-  if (f === 'coverNode') return fcShortDate(val);
+  if (f === 'coverNode' || f === 'p6StockoutDate' || f === 'p6OnShelfDate') return fcShortDate(val);
   if (FC_PCT_FIELDS.has(f)) return fcPct(val);
   return val;
 }
@@ -9043,7 +9077,12 @@ const FORECAST_COLS_ALL = [
   { f: 'domesticStock', l: '国内实仓库存(T)' },
   // v328：列名「采购订单」= 未收订单 + 待审批订单（v322 起紧跟国内实仓库存）
   { f: 'domesticOrder', l: '采购订单' },
-  // v310：按用户要求仅从看板显示删除「在库可售天数 / 在库+在途可售天数」，解析保留
+  // v332：采购订单后依次加可售天数（海外仓 / 海外仓+在途）→ 库龄大于180库存 → 断货日期 → 最近批次上架日期
+  { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true },
+  { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true },
+  { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
+  { f: 'p6StockoutDate', l: '断货日期' },
+  { f: 'p6OnShelfDate', l: '最近批次上架日期' },
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
@@ -9178,7 +9217,7 @@ function fcHistTrendSvg(row) {
 const ForecastUI = {
   userName: '', filteredData: [], isAdmin: false,
   currentPage: 0, viewMode: 'core', skuSearch: '', editing: null, skuBatchSet: null,
-  tagFilter: { profit: false, after: false }, // v298：负利润/高售后标签筛选（可同时开，取交集）
+  tagFilter: { profit: false, after: false, slow: false }, // v298/v332：负利润/高售后/滞销标签筛选（可同时开，取交集）
   shipGroupOpen: false, // v302：全部列视图 7 个发货/交付列分组（默认收起）
   _predict: null,       // v301：预测工具当前编辑状态 { key, row, coef, values }
   _hiddenCols: null,    // v330：列设置——各视图被隐藏的列（{ core:[f...], all:[f...] }，按账号存本机 localStorage）
@@ -9236,6 +9275,7 @@ const ForecastUI = {
     // v298：标签筛选（负利润/高售后，可同时开取交集）
     if (this.tagFilter.profit) data = data.filter(fcNegativeProfit);
     if (this.tagFilter.after) data = data.filter(fcHighAfterSales);
+    if (this.tagFilter.slow) data = data.filter(fcSlowMoving); // v332：滞销
     // v297：表头多选筛选（平台/渠道/显示名称/大类/销售状态）——与运营看板同款
     if (typeof this.applyMultiFilters === 'function') data = this.applyMultiFilters(data);
     // v331：表头数字筛选（剩余年底备货量 / 公式建议：大于/小于/等于/介于）
@@ -9261,16 +9301,19 @@ const ForecastUI = {
     if (!(tag in this.tagFilter)) return;
     this.tagFilter[tag] = !this.tagFilter[tag];
     this.currentPage = 0;
-    const bp = $('#fc-tag-profit'), ba = $('#fc-tag-after');
-    if (bp) bp.classList.toggle('active', this.tagFilter.profit);
-    if (ba) ba.classList.toggle('active', this.tagFilter.after);
+    // v332：三个标签按钮（负利润 / 高售后 / 滞销）统一同步高亮
+    [['profit', '#fc-tag-profit'], ['after', '#fc-tag-after'], ['slow', '#fc-tag-slow']].forEach(([k, sel]) => {
+      const el = $(sel);
+      if (el) el.classList.toggle('active', !!this.tagFilter[k]);
+    });
     this.renderTable();
   },
   clearTagFilters() {
-    this.tagFilter = { profit: false, after: false };
-    const bp = $('#fc-tag-profit'), ba = $('#fc-tag-after');
-    if (bp) bp.classList.remove('active');
-    if (ba) ba.classList.remove('active');
+    this.tagFilter = { profit: false, after: false, slow: false };
+    ['#fc-tag-profit', '#fc-tag-after', '#fc-tag-slow'].forEach(sel => {
+      const el = $(sel);
+      if (el) el.classList.remove('active');
+    });
     this.currentPage = 0;
     this.renderTable();
   },
@@ -9453,10 +9496,12 @@ const ForecastUI = {
         if (isFrozen(c)) st.push(`min-width:${c.edit ? 74 : 90}px`, 'z-index:8');
         const tdAttr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''}${st.length ? ` style="${st.join(';')}"` : ''}${isNumCell ? ` data-fcnum="${escapeHtml(String(rawVal))}"` : ''}`;
         if (c.click === 'sku') {
-          // v298：SKU 前打标——负利润 / 高售后
-          let tags = '';
-          if (fcNegativeProfit(row)) tags += '<span class="fc-tag fc-tag-profit">负利润</span>';
-          if (fcHighAfterSales(row)) tags += '<span class="fc-tag fc-tag-after">高售后</span>';
+          // v298/v332：SKU 上方打标——负利润 / 高售后 / 滞销；标签竖排叠放，SKU 单独一行不再被挤掉
+          const tagList = [];
+          if (fcNegativeProfit(row)) tagList.push('<span class="fc-tag fc-tag-profit">负利润</span>');
+          if (fcHighAfterSales(row)) tagList.push('<span class="fc-tag fc-tag-after">高售后</span>');
+          if (fcSlowMoving(row)) tagList.push('<span class="fc-tag fc-tag-slow">滞销</span>');
+          const tags = tagList.length ? `<div class="fc-tags-col">${tagList.join('')}</div>` : '';
           html += `<td${tdAttr}>${tags}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
         } else if (c.edit && !this.isReadOnly) {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
@@ -9618,7 +9663,6 @@ const ForecastUI = {
     const attrs = [
       ['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country],
       ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales],
-      ['可售天数', (row.fcAvailableDays === '' || row.fcAvailableDays == null) ? '' : row.fcAvailableDays + ' 天'],
       ['断货日期', row.fcStockoutDate],
       ['货品ID', row.goodsId], ['品类', row.displayName], ['大类', row.bigCategory],
       ['新品标记', row.isNewProduct], ['是否偏仓', row.isBiasWarehouse], ['采购员', row.priorityBuyer],
@@ -9628,7 +9672,8 @@ const ForecastUI = {
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
     const sixHtml = attrs.map(([l, v]) => `<div class="fc-detail-item"><label>${l}</label><span>${fieldVal(v)}</span></div>`).join('');
     // v297：历史格加 data-fcnum，容器加 fc-hist-grid，支持框选求和
-    const histHtml = `<div class="fc-hist-grid" style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;font-size:13px">` +
+    // v332：改为 25 年一行、26 年一行（12 列 × 2 行）
+    const histHtml = `<div class="fc-hist-grid" style="display:grid;grid-template-columns:repeat(12,1fr);gap:6px;font-size:12px">` +
       hist.map(([m, v]) => {
         const num = (v !== '' && v != null && !isNaN(parseFloat(String(v)))) ? ` data-fcnum="${escapeHtml(String(v))}"` : '';
         return `<div class="fc-detail-item"><label>${m}</label><span${num}>${fieldVal(v)}</span></div>`;
@@ -10012,10 +10057,11 @@ function clearAllFilterDomInputs() {
     ForecastUI.clearAllNumFilters(); // v331：预测数字筛选复位
   }
   if (typeof ForecastUI !== 'undefined' && ForecastUI.clearTagFilters) {
-    ForecastUI.tagFilter = { profit: false, after: false };
-    const bp = document.getElementById('fc-tag-profit'), ba = document.getElementById('fc-tag-after');
-    if (bp) bp.classList.remove('active');
-    if (ba) ba.classList.remove('active');
+    ForecastUI.tagFilter = { profit: false, after: false, slow: false };
+    ['fc-tag-profit', 'fc-tag-after', 'fc-tag-slow'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('active');
+    });
   }
   // 数值筛选面板：关闭、清空输入、op 复位为 all
   document.querySelectorAll('.excel-filter-panel').forEach(p => p.style.display = 'none');

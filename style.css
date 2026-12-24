@@ -755,3 +755,12 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .fc-col-picker-list label input { margin: 0; flex-shrink: 0; cursor: pointer; }
 .fc-col-picker-list label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fc-col-picker-note { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border); font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+
+/* ===== v332：SKU 前标签竖排（负利润 / 高售后 / 滞销），不挤占 SKU；弹窗历史 12 列每年一行 ===== */
+.fc-tags-col { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 2px; }
+.fc-tags-col .fc-tag { margin-right: 0; }
+.fc-tag-slow { background: #ede9fe; color: #6d28d9; border: 1px solid #c4b5fd; }
+#fc-tag-slow.active { background: #6d28d9; border-color: #6d28d9; color: #fff; }
+.fc-hist-grid .fc-detail-item { padding: 5px 3px; align-items: center; gap: 1px; }
+.fc-hist-grid .fc-detail-item label { font-size: 10px; }
+.fc-hist-grid .fc-detail-item span { font-size: 12px; word-break: normal; text-align: center; }
