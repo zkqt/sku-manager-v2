@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v328';
+const APP_CODE_VERSION = '20261224v329';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3317,12 +3317,18 @@ function fcDateStr(d) {
 function fcRoundHalf(v) {
   return Math.sign(v) * Math.round(Math.abs(v));
 }
-function fcYearEndFormula(row, uploadDate, yearEndQty) {
+// v329：按行算出「预估求和」与断货判定（供单行公式与渠道1全平台合并共用）
+// 已断货判定：海外仓库存 + 在途 < 平均月销（公司级别销量 = 加权月销×0.6 + 正常库存月销×0.4），即可售天数 < 30
+function fcForecastSumOf(row, uploadDate) {
   const ws = fcNum(row.weightedSales), ms = fcNum(row.monthlySales);
   const companySales = (isNaN(ws) ? 0 : ws) * 0.6 + (isNaN(ms) ? 0 : ms) * 0.4;
   const ov = fcNum(row.overseasTotal), it = fcNum(row.inTransit);
-  if (!uploadDate || !(companySales > 0) || isNaN(ov) || isNaN(it)) return { suggest: '', note: '' };
-  const availableDays = ((isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it)) / (companySales / 30);
+  const stockQty = ((isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it));
+  const valid = !!uploadDate && companySales > 0 && !isNaN(ov) && !isNaN(it);
+  const availableDays = companySales > 0 ? stockQty / (companySales / 30) : NaN;
+  const stockout = companySales > 0 && !isNaN(ov) && !isNaN(it) && stockQty < companySales;
+  if (!valid) return { valid: false, forecastSum: 0, companySales, stockQty, availableDays, stockout,
+    stockoutDate: null, onShelfDate: null, stockoutDateStr: '' };
   const stockoutDate = fcAddDays(uploadDate, availableDays);
   const onShelfDate = availableDays < 30 ? fcAddDays(uploadDate, 60) : stockoutDate;
   let forecastSum = 0;
@@ -3343,16 +3349,24 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
       forecastSum += (i === startIdx) ? v / daysInMonth * remainDays : v;
     }
   }
-  const qty = fcNum(yearEndQty);
-  const raw = Math.round((forecastSum - (isNaN(qty) ? 0 : qty)) * 10) / 10;
-  const moq = fcNum(row.moq), box = fcNum(row.boxSpec);
+  return { valid: true, forecastSum, companySales, stockQty, availableDays, stockout,
+    stockoutDate, onShelfDate, stockoutDateStr: fcDateStr(stockoutDate) };
+}
+// v329：原始加单量 → 建议数量与备注（含「已断货不缓发，改分批发」例外）
+function fcApplyOrderNote(raw, moq, box, stockout) {
   const moqV = (!isNaN(moq) && moq > 0) ? moq : 0;
   const boxV = (!isNaN(box) && box > 0) ? box : 0;
   let suggest = raw, note = '';
   if (raw < 0) {
-    // v312：暂缓不考虑起订量/箱规，四舍五入到整数
-    suggest = fcRoundHalf(raw);
-    note = '暂缓，有呆滞风险';
+    if (stockout) {
+      // v329：库存+在途已低于月销（断货），不算缓发，只备注分批发
+      suggest = 0;
+      note = '分批发';
+    } else {
+      // v312：暂缓不考虑起订量/箱规，四舍五入到整数
+      suggest = fcRoundHalf(raw);
+      note = '暂缓，有呆滞风险';
+    }
   } else if (raw > 0) {
     if (moqV > 0 && raw < moqV * 0.5) {
       // v311：初始加单量低于起订量一半 => 不加单，保留原始正数建议供参考
@@ -3369,7 +3383,16 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
       note = target > 0 ? '加单' : '不加单（不足一箱）';
     }
   }
-  return { suggest, note, availableDays, stockoutDate, onShelfDate, stockoutDateStr: fcDateStr(stockoutDate) };
+  return { suggest, note };
+}
+function fcYearEndFormula(row, uploadDate, yearEndQty) {
+  const s = fcForecastSumOf(row, uploadDate);
+  if (!s.valid) return { suggest: '', note: '' };
+  const qty = fcNum(yearEndQty);
+  const raw = Math.round((s.forecastSum - (isNaN(qty) ? 0 : qty)) * 10) / 10;
+  const res = fcApplyOrderNote(raw, fcNum(row.moq), fcNum(row.boxSpec), s.stockout);
+  return { ...res, availableDays: s.availableDays, stockoutDate: s.stockoutDate,
+    onShelfDate: s.onShelfDate, stockoutDateStr: s.stockoutDateStr, forecastSum: s.forecastSum, raw, stockout: s.stockout };
 }
 
 // 预测主表投影：与 6平台表合并成最终展示行（主表为底，补表只填空缺，不覆盖运营编辑）
@@ -3420,6 +3443,8 @@ function buildForecastRows() {
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
   const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
   const out = [];
+  // v329：渠道1 同 SKU 跨全平台分组（年底备货量是渠道1全部平台的总备货量）
+  const ch1Groups = new Map();
   main.forEach(r => {
     const k = forecastKey(r);
     const p = p6Map.get(k) || p6Map6.get(forecastSixKey(r)) || {};
@@ -3446,7 +3471,36 @@ function buildForecastRows() {
     merged.fcStockoutDate = fc.stockoutDateStr || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
+    const idx = out.length;
     out.push(merged);
+    if (cleanChannelName(merged.channel) === '渠道1') {
+      const sk = normalizeText(String(merged.channelSku || ''));
+      if (sk) {
+        if (!ch1Groups.has(sk)) ch1Groups.set(sk, []);
+        ch1Groups.get(sk).push({ idx, row: merged });
+      }
+    }
+  });
+  // v329：渠道1 年底备货量覆盖所有平台 → 同 SKU 不同平台预估一起求和后再算加单，备注带「（全平台）」
+  ch1Groups.forEach(items => {
+    const platforms = new Set(items.map(it => normalizeText(String(it.row.platform || ''))));
+    if (items.length < 2 || platforms.size < 2) return; // 单平台无需跨平台合并
+    let sum = 0, anyValid = false, stockoutAny = false, moq = NaN, box = NaN;
+    items.forEach(({ row }) => {
+      const s = fcForecastSumOf(row, uploadDate);
+      if (s.valid) { anyValid = true; sum += s.forecastSum; if (s.stockout) stockoutAny = true; }
+      if (isNaN(moq)) { const m = fcNum(row.moq); if (!isNaN(m) && m > 0) moq = m; }
+      if (isNaN(box)) { const b = fcNum(row.boxSpec); if (!isNaN(b) && b > 0) box = b; }
+    });
+    if (!anyValid) return;
+    const yeQty = fcMatchYearEndQty(items[0].row, yeIdx);
+    const raw = Math.round((sum - yeQty) * 10) / 10;
+    const res = fcApplyOrderNote(raw, moq, box, stockoutAny);
+    const note = res.note ? res.note + '（全平台）' : '';
+    items.forEach(({ idx }) => {
+      out[idx].fcFormulaSuggest = res.suggest;
+      out[idx].fcFormulaNote = note;
+    });
   });
   return out;
 }
