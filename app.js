@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v326';
+const APP_CODE_VERSION = '20261224v327';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9631,8 +9631,10 @@ const ForecastUI = {
     if (this._predict) this.renderPredictModal();
   },
 
-  // ---- 导出：直接填进 xlsm 模板（只写「销量预测」sheet 数据行；「结果」表与 WPS 宏原样保留，下载后运营自己启用宏）----
+  // ---- 导出：运营/管理员填进 xlsm 模板；v327 计划只读账号导出当前搜索 SKU 的在线表全部列 ----
   async exportAll() {
+    // v327：计划只读账号按当前 SKU 搜索导出在线表全部列（无搜索则全部 SKU），不走 xlsm 宏模板
+    if (this.isReadOnly || isForecastReadOnly(this.userName)) return this.exportReadOnlyOnlineTable();
     const all = this.isAdmin ? buildForecastRows() : this.getData();
     if (!all.length) { showToast('暂无预测数据可导出', 'error'); return; }
     // 运营在线改过的值优先，覆盖时间节点按短日期导出
@@ -9649,6 +9651,36 @@ const ForecastUI = {
       showToast('已导出 ' + all.length + ' 条（模板 xlsm，启用宏即可生成结果）', 'success');
     } catch (e) {
       console.error('[exportAll] 生成 xlsm 模板失败', e);
+      showToast('导出失败：' + ((e && e.message) || '未知错误'), 'error');
+    }
+  },
+
+  // v327：计划只读账号导出——按当前 SKU 搜索（单条/批量）过滤，输出在线表全部列；
+  // 没有搜索时默认导出全部 SKU。列顺序/显示值与看板「全部列」一致，不依赖 xlsm 宏模板。
+  async exportReadOnlyOnlineTable() {
+    let rows = buildForecastRows();
+    const q = String(this.skuSearch || '').trim();
+    if (q) rows = rows.filter(r => normalizeText(r.channelSku).includes(normalizeText(q)));
+    const batch = this.skuBatchSet && this.skuBatchSet.size ? this.skuBatchSet : null;
+    if (batch) rows = rows.filter(r => batch.has(normalizeText(r.channelSku)));
+    if (!rows.length) { showToast('当前搜索没有可导出的预测数据', 'error'); return; }
+    try {
+      await ensureXLSX();
+      const cols = FORECAST_COLS_ALL;
+      const aoa = [cols.map(c => c.l)];
+      rows.forEach(r => aoa.push(cols.map(c => {
+        const v = fcCellDisplay(c.f, r[c.f]);
+        return (v === undefined || v === null) ? '' : v;
+      })));
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '预测在线表');
+      const fname = '预测在线表_' + (this.userName || '计划') + '_' + new Date().toISOString().slice(0, 10) + '.xlsx';
+      XLSX.writeFile(wb, fname);
+      Store.addHistory({ user: this.userName, role: 'forecast', action: '导出预测在线表', detail: `${rows.length} 条 × ${cols.length} 列${(q || batch) ? '（按搜索SKU）' : '（全部SKU）'}` });
+      showToast(`已导出 ${rows.length} 条 × ${cols.length} 列（在线表全部列）`, 'success');
+    } catch (e) {
+      console.error('[exportReadOnlyOnlineTable] 导出失败', e);
       showToast('导出失败：' + ((e && e.message) || '未知错误'), 'error');
     }
   },

@@ -578,7 +578,7 @@
           <span id="forecast-username" class="user-badge"></span>
           <span id="forecast-last-update" class="data-status" style="font-size:11px"></span>
           <button class="btn-sm" onclick="Sync.pullAndRefresh()" title="从 Supabase 拉取最新数据">🔄 云端刷新</button>
-          <button class="btn-primary btn-sm" onclick="ForecastUI.exportAll()" title="按销售预估 xlsm 模板导出全表（只填销量预测，保留宏与结果表）">⬇️ 导出全表</button>
+          <button class="btn-primary btn-sm" onclick="ForecastUI.exportAll()" title="运营/管理员按 xlsm 模板导出；计划只读账号导出当前搜索 SKU 的在线表全部列（无搜索则全部 SKU）">⬇️ 导出全表</button>
           <button class="btn-sm" onclick="showUsageGuide()" title="使用说明">📖 使用说明</button>
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
