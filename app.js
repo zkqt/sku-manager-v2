@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v319';
+const APP_CODE_VERSION = '20261224v320';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -687,7 +687,7 @@ const SYNC_TYPES = [
 
 // v319：按当前角色裁剪云端拉取/缓存清单——不必要的大表（delivery/goods/supplier 等）不下载、不写 localStorage。
 // 只影响「读/缓存」，不影响上传推送（shouldSync 仍与 SyncSel.load() 同口径，避免 v280 漏推事故）。
-const ROLE_BASE_TYPES = ['personnel', 'update_times', 'nags', 'purchase_pwd', 'whitelist'];
+const ROLE_BASE_TYPES = ['personnel', 'update_times', 'whitelist'];
 const ROLE_SYNC_TYPES = {
   '': ['personnel', 'nags'], // 角色选择页：只拉名单和排行榜
   forecast: [...ROLE_BASE_TYPES, 'forecast', 'platform6', 'year_end_qty'],
@@ -1033,8 +1033,10 @@ const Sync = {
 
   // 用 in(chunk_index) 一次查询一批（比 range OFFSET 更快），多批并发，sales/delivery 可并行拉取。
   async _pullChunksBatched(type, total, onProgress) {
-    const BATCH = 32;      // 每批 in 查询 32 个 chunk_index
-    const CONCURRENCY = 6;  // v319：同时 6 批（192 片/轮），配合外层 3 表波次，降低请求风暴与超时重试
+    // v320：按分片总数动态分批，尽量一轮并发拉完（如 platform6 39 片 → 3 批 × 13 片），
+    // 避免固定 BATCH=32 导致「32 片一轮 + 7 片空等一轮」的二次往返
+    const CONCURRENCY = Math.min(8, Math.max(2, Math.ceil(total / 16)));
+    const BATCH = Math.min(32, Math.ceil(total / CONCURRENCY));
     const TIMEOUT = 60000; // 单批最长等待 60 秒
     const RETRIES = 2;     // 单批失败再重试 2 次
     const merged = new Array(total); // 按索引预分配，避免乱序合并
@@ -1503,7 +1505,8 @@ const Store = {
     }
   },
   _set(k, v) {
-    this._memCache.delete(this._key(k));
+    const fullKey = this._key(k);
+    this._memCache.delete(fullKey);
     // 合并源数据（销售/发货/供应商/取消）变化时，自增版本号，使 Merger 缓存失效
     if (k === 'data_sales' || k === 'data_delivery' || k === 'data_supplier' || k === 'data_cancel' || k === 'data_est_sales' || k === 'data_ns_stock') {
       this._mergeVersion++;
@@ -1513,13 +1516,45 @@ const Store = {
       this._purchaseVersion = (this._purchaseVersion || 0) + 1;
     }
     const json = JSON.stringify(v);
-    // 小数据直接存，大数据压缩（阈值 256KB）
-    const useCompress = (typeof LZString !== 'undefined') && (json.length > 256 * 1024);
-    const payload = useCompress ? LZString.compressToUTF16(json) : json;
+    // v320：>512KB 的大表（platform6 19MB / forecast 等）先写内存缓存立刻返回，
+    // 页面渲染不再被 LZString 同步压缩阻塞 4-5 秒；后台空闲时再异步压缩落盘。
+    if (json.length > 512 * 1024) {
+      this._memCache.set(fullKey, v);
+      const seq = (this._writeSeq = (this._writeSeq || 0) + 1);
+      setTimeout(() => {
+        if (this._writeSeq !== seq) return; // 已有更新写入，放弃旧快照
+        this._flushLarge(k, json);
+      }, 0);
+      return true;
+    }
+    return this._writeSmall(k, json);
+  },
+  _flushLarge(k, json) {
+    let compressed;
+    try {
+      compressed = (typeof LZString !== 'undefined') ? LZString.compressToUTF16(json) : json;
+    } catch (e) {
+      console.error('[Store] 大表压缩失败:', k, e.message);
+      return false;
+    }
+    const ok = this._writeSmall(k, json, compressed);
+    if (!ok && typeof Sync !== 'undefined' && Sync._PULL_TS_KEY) {
+      // 异步落盘失败：清掉该表已拉取时间戳，下次刷新会重拉，避免本地空被跳过
+      try {
+        const m = Sync._getPullTimes();
+        delete m[k.replace(/^data_/, '')];
+        localStorage.setItem(Sync._PULL_TS_KEY, JSON.stringify(m));
+      } catch (e) {}
+    }
+    return ok;
+  },
+  _writeSmall(k, json, compressed) {
+    const payload = compressed !== undefined ? compressed : ((typeof LZString !== 'undefined') && (json.length > 256 * 1024) ? LZString.compressToUTF16(json) : json);
+    const isCompressed = payload !== json;
     const doWrite = () => localStorage.setItem(this._key(k), payload);
     try {
       doWrite();
-      if (useCompress) debugLog('[Store] ' + k + ' 已压缩: ' + (json.length / 1024 / 1024).toFixed(2) + 'MB -> ' + (payload.length * 2 / 1024 / 1024).toFixed(2) + 'MB');
+      if (isCompressed) debugLog('[Store] ' + k + ' 已压缩: ' + (json.length / 1024 / 1024).toFixed(2) + 'MB -> ' + (payload.length * 2 / 1024 / 1024).toFixed(2) + 'MB');
       return true;
     } catch (e) {
       // v317：配额不足时先清理已弃用的大缓存（delivery 系列首屏已不再拉取）再重试一次
