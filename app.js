@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v327';
+const APP_CODE_VERSION = '20261224v328';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -2783,6 +2783,16 @@ const ExcelParser = {
   mapPlatform6(data) {
     if (data.length > 0) debugLog('[mapPlatform6] sample keys: ' + Object.keys(data[0]).filter(k => !k.startsWith('_')).slice(0, 60).join(', '));
     const histLabel = (m) => '20' + m.slice(0, 2) + '-' + parseInt(m.slice(2), 10); // 2601 -> 2026-1
+    // v328：采购订单 = 未收订单 + 待审批订单（两列都空则留空，避免把空值写成 0）
+    const orderSum = (...vals) => {
+      let sum = 0, has = false;
+      vals.forEach(v => {
+        if (v === '' || v == null) return;
+        const n = fcNum(v);
+        if (!isNaN(n)) { sum += n; has = true; }
+      });
+      return has ? Math.round(sum * 100) / 100 : '';
+    };
     return data.map(obj => {
       const get = (kws) => this.getField(obj, kws);
       const row = {
@@ -2833,7 +2843,10 @@ const ExcelParser = {
         realProfit: get(['实时利润率', '实时利润']),
         forecastProfit: get(['预估利润率', '预测利润']),
         latestGmw: get(['最新gmw', 'gmw']),
-        domesticOrder: get(['未收订单']),
+        domesticOrder: orderSum(
+          get(['未收订单(T)', '未收订单']),
+          get(['待审批订单(T)', '待审批订单'])
+        ),
         approvalNote: get(['陈总年底备货备注', '陈总审批年底备货备注', '年底备货备注']),
         afterSalesRate: get(['售后率']),
       };
@@ -8974,8 +8987,8 @@ const FORECAST_COLS_ALL = [
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
   { f: 'inTransit', l: '在途(T-2)' },
   { f: 'domesticStock', l: '国内实仓库存(T)' },
-  // v322：未收订单紧跟国内实仓库存（原在利润率之后）
-  { f: 'domesticOrder', l: '未收订单(T)' },
+  // v328：列名「采购订单」= 未收订单 + 待审批订单（v322 起紧跟国内实仓库存）
+  { f: 'domesticOrder', l: '采购订单' },
   // v310：按用户要求仅从看板显示删除「在库可售天数 / 在库+在途可售天数」，解析保留
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
