@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v314';
+const APP_CODE_VERSION = '20261224v315';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8765,9 +8765,12 @@ function fcHistTrendSvg(row) {
     const r = d.fut ? 2.8 : 2.2, fill = d.fut ? '#ea580c' : '#2563eb';
     return `<circle cx="${x(d.i).toFixed(1)}" cy="${y(d.v).toFixed(1)}" r="${r}" fill="${fill}" stroke="#fff" stroke-width="1"><title>${d.fut ? '在线预估' : '历史'} ${d.m}：${d.v}</title></circle>`;
   }).join('');
-  // v314：历史最高/最低销量点与数值直接标在图上
+  // v314/v315：历史最高/最低销量点与数值直接标在图上；最低排除当月（当月未过完，销量不全）
   const peak = histNums.length ? histNums.reduce((a, b) => b.v > a.v ? b : a) : null;
-  const trough = histNums.length ? histNums.reduce((a, b) => b.v < a.v ? b : a) : null;
+  const curHistMonth = String(M_NOW.year).slice(-2) + MM(M_NOW.month);
+  const troughPool = histNums.filter(d => d.m !== curHistMonth);
+  const troughNums = troughPool.length ? troughPool : histNums;
+  const trough = troughNums.length ? troughNums.reduce((a, b) => b.v < a.v ? b : a) : null;
   const markPoint = (d, text, color, dy) => {
     if (!d) return '';
     const cx = x(d.i).toFixed(1), cy = y(d.v).toFixed(1);
@@ -8787,7 +8790,7 @@ function fcHistTrendSvg(row) {
     futSum != null ? `在线预估合计 ${Math.round(futSum * 10) / 10}（${futNums[0].m}–${futNums[futNums.length - 1].m}）` : ''
   ].filter(Boolean).join(' · ');
   return `<div class="fc-trend-wrap">
-    <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span><span class="fc-leg-hint">红点=历史最高 · 绿点=历史最低</span></div>
+    <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span><span class="fc-leg-hint">红点=历史最高 · 绿点=历史最低（不含当月）</span></div>
     <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${marks}</svg></div>
     <div class="fc-trend-summary">${escapeHtml(summary)}</div>
   </div>`;
