@@ -572,6 +572,8 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .forecast-table th.fc-compact, .forecast-table td.fc-compact { padding-left: 5px; padding-right: 5px; }
 .forecast-table th.fc-compact:has(.col-filter-btn) { padding-right: 16px; }
 .forecast-table th.fc-compact .col-filter-btn { position: absolute; right: 1px; top: 50%; transform: translateY(-50%); min-width: 14px; padding: 1px 0; font-size: 9px; }
+/* v311：公式建议 / 公式备注两列收窄间距 */
+.forecast-table th.fc-narrow, .forecast-table td.fc-narrow { padding-left: 3px; padding-right: 3px; }
 /* ===== v302 预测看板：操作列冻结 + 发货/交付列分组折叠 + SKU 弹窗趋势图 ===== */
 .forecast-table th.fc-op-col, .forecast-table td.fc-op-col { min-width: 86px; box-sizing: border-box; white-space: nowrap; }
 .fc-group-toggle { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-right: 4px; padding: 0; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; color: #334155; font-size: 12px; line-height: 1; cursor: pointer; vertical-align: middle; font-family: inherit; flex: 0 0 auto; }

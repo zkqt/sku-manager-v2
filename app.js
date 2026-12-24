@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261221v310';
+const APP_CODE_VERSION = '20261224v311';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3023,7 +3023,10 @@ function aggregateForecastRows(rows) {
 // 公司级别销量 = 加权月销(T-2)*0.6 + 正常库存月销(T)*0.4（与 SKU 详情弹窗同口径）
 // 断货日期 = 上传6平台表日期 + 可售天数；上架日期 = 可售天数<30 ? 上传日期+60 : 断货日期
 // 断货日期在上架日期之后(含相等)：求和 2701–2707；否则从上架日期所在月开始、首月按剩余天数折算，求和到 2707
-// 公式建议 = 该和 - 管理员上传的年底备货量；正数 => 加单，负数 => 暂缓，有呆滞风险
+// 公式建议 = 该和 - 管理员上传的年底备货量；正数 => 按起订量/箱规取最小可行加单量，负数 => 暂缓，有呆滞风险
+// v311 加单取整（用户口径）：①原始加单量 < 起订量×50% => 不加单（保留原始正数建议，备注「不加单（低于起订量）」）
+// ②否则目标 = max(原始加单量, 起订量)，再向上取整到箱规倍数 => 最小可行加单量（如 15/20/4→20，45/50/4→52）
+// ③暂缓（负数）不考虑起订量/箱规，直接保留原始负数
 function fcNum(v) {
   if (v === '' || v == null) return NaN;
   const s = String(v).replace(/,/g, '').replace(/%/g, '').trim();
@@ -3038,6 +3041,10 @@ function fcAddDays(date, days) {
   const d = new Date(date.getTime());
   d.setDate(d.getDate() + Math.floor(days));
   return d;
+}
+function fcDateStr(d) {
+  if (!d) return '';
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 function fcYearEndFormula(row, uploadDate, yearEndQty) {
   const ws = fcNum(row.weightedSales), ms = fcNum(row.monthlySales);
@@ -3066,9 +3073,26 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
     }
   }
   const qty = fcNum(yearEndQty);
-  const suggest = Math.round((forecastSum - (isNaN(qty) ? 0 : qty)) * 10) / 10;
-  const note = suggest > 0 ? '加单' : (suggest < 0 ? '暂缓，有呆滞风险' : '');
-  return { suggest, note, availableDays, stockoutDate, onShelfDate };
+  const raw = Math.round((forecastSum - (isNaN(qty) ? 0 : qty)) * 10) / 10;
+  const moq = fcNum(row.moq), box = fcNum(row.boxSpec);
+  const moqV = (!isNaN(moq) && moq > 0) ? moq : 0;
+  const boxV = (!isNaN(box) && box > 0) ? box : 0;
+  let suggest = raw, note = '';
+  if (raw < 0) {
+    // 暂缓：不考虑起订量/箱规，保留原始负数
+    note = '暂缓，有呆滞风险';
+  } else if (raw > 0) {
+    if (moqV > 0 && raw < moqV * 0.5) {
+      // v311：初始加单量低于起订量一半 => 不加单，保留原始正数建议供参考
+      note = '不加单（低于起订量）';
+    } else {
+      let target = Math.max(raw, moqV);
+      target = boxV > 0 ? Math.ceil(target / boxV) * boxV : Math.ceil(target);
+      suggest = target;
+      note = '加单';
+    }
+  }
+  return { suggest, note, availableDays, stockoutDate, onShelfDate, stockoutDateStr: fcDateStr(stockoutDate) };
 }
 
 // 预测主表投影：与 6平台表合并成最终展示行（主表为底，补表只填空缺，不覆盖运营编辑）
@@ -3099,9 +3123,11 @@ function buildForecastRows() {
       Object.keys(r._edited).forEach(f => { merged[f] = r._edited[f]; });
     }
     merged._key = k;
-    // v310：公式建议 / 公式备注（实时按当前 6平台表上传日期 + 运营在线预估值计算）
+    // v310/v311：剩余年底备货量 / 断货日期 / 公式建议 / 公式备注（实时按当前 6平台表上传日期 + 运营在线预估值计算）
     const yeQty = yeByKey.has(k) ? yeByKey.get(k) : (yeBySku.get(normalizeText(String(r.channelSku || ''))) || 0);
     const fc = fcYearEndFormula(merged, uploadDate, yeQty);
+    merged.fcYearEndQty = yeQty;
+    merged.fcStockoutDate = fc.stockoutDateStr || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
     out.push(merged);
@@ -8274,7 +8300,7 @@ const FC_NUM_FIELDS = new Set([
   'shipTotal', 'overseasTotal', 'inTransit', 'domesticStock', 'availableDays', 'availableDaysTransit',
   'augTarget', 'waitContainer', 'loading', 'waitShip', 'shipped', 'deliveryQty', 'remainingDelivery',
   'logisticsPending', 'nextMonthTarget', 'productionCycle', 'moq', 'boxSpec',
-  'cumulativeProfit', 'realProfit', 'forecastProfit', 'domesticOrder', 'afterSalesRate', 'fcFormulaSuggest',
+  'cumulativeProfit', 'realProfit', 'forecastProfit', 'domesticOrder', 'afterSalesRate', 'fcYearEndQty', 'fcFormulaSuggest',
   ...FUTURE_MONTHS.map(m => 'p' + m),
   ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m),
 ]);
@@ -8648,9 +8674,10 @@ const FORECAST_COLS_ALL = [
   { f: 'forecastProfit', l: '预估利润率' },
   { f: 'domesticOrder', l: '未收订单(T)' },
   { f: 'approvalNote', l: '陈总年底备货备注' },
-  // v310：年底备货量公式两列（紧跟陈总年底备货备注后）
-  { f: 'fcFormulaSuggest', l: '公式建议' },
-  { f: 'fcFormulaNote', l: '公式备注' },
+  // v310/v311：剩余年底备货量 + 年底备货量公式两列（紧跟陈总年底备货备注后）
+  { f: 'fcYearEndQty', l: '剩余年底备货量', compact: true, minW: 76 },
+  { f: 'fcFormulaSuggest', l: '公式建议', compact: true, narrow: true, minW: 56 },
+  { f: 'fcFormulaNote', l: '公式备注', compact: true, narrow: true, minW: 92 },
   { f: 'afterSalesRate', l: '售后率' },
 ];
 
@@ -8831,9 +8858,10 @@ const ForecastUI = {
       const clsList = [];
       if (isFrozen(c)) clsList.push('frozen');
       if (c.compact) clsList.push('fc-compact');
+      if (c.narrow) clsList.push('fc-narrow');
       if (c.groupCollapsed) clsList.push('fc-group-head');
       if (c.group === 'ship' && c.f === 'waitContainer') clsList.push('fc-group-start');
-      const st = [`min-width:${c.groupCollapsed ? 104 : (c.edit ? 74 : 90)}px`];
+      const st = [`min-width:${c.minW || (c.groupCollapsed ? 104 : (c.edit ? 74 : 90))}px`];
       if (isFrozen(c)) st.push('z-index:11'); // v304：高于普通表头（z-index:10），滚动时冻结列名不被盖
       const attr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''} style="${st.join(';')}"`;
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
@@ -8865,6 +8893,7 @@ const ForecastUI = {
         const clsList = [];
         if (isFrozen(c)) clsList.push('frozen');
         if (c.compact) clsList.push('fc-compact');
+        if (c.narrow) clsList.push('fc-narrow');
         const isNumCell = fcIsNumField(c.f) && rawVal !== '' && rawVal != null && !isNaN(parseFloat(String(rawVal)));
         if (isNumCell) clsList.push('fc-range-cell');
         const st = [];
@@ -9032,7 +9061,7 @@ const ForecastUI = {
     // 等级/30D/公司级别销量 是用户对 6平台表三列的业务叫法（priority / 30d(T-2) / 计算值）
     const attrs = [
       ['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country],
-      ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales],
+      ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales], ['断货日期', row.fcStockoutDate],
       ['货品ID', row.goodsId], ['品类', row.displayName], ['大类', row.bigCategory],
       ['新品标记', row.isNewProduct], ['是否偏仓', row.isBiasWarehouse], ['采购员', row.priorityBuyer],
       ['计划负责人', row.planManager], ['供应商ID', wlSupplier], ['供应商状态', wlStatus],
