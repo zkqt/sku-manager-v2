@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v312';
+const APP_CODE_VERSION = '20261224v313';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3024,8 +3024,9 @@ function aggregateForecastRows(rows) {
 // 断货日期 = 上传6平台表日期 + 可售天数；上架日期 = 可售天数<30 ? 上传日期+60 : 断货日期
 // 断货日期在上架日期之后(含相等)：求和 2701–2707；否则从上架日期所在月开始、首月按剩余天数折算，求和到 2707
 // 公式建议 = 该和 - 管理员上传的年底备货量；正数 => 按起订量/箱规取最小可行加单量，负数 => 暂缓，有呆滞风险
-// v311/v312 加单取整（用户口径）：①原始加单量 < 起订量×50% => 不加单（保留原始正数建议，备注「不加单（低于起订量）」）
-// ②否则目标 = max(原始加单量, 起订量)，再向下取整到箱规倍数（宁可少加不多加，如 15/20/4→20，45/50/4→48）
+// v311/v312/v313 加单取整（用户口径）：①原始加单量 < 起订量×50% => 不加单（保留原始正数建议，备注「不加单（低于起订量）」）
+// ②否则目标 = max(原始加单量, 起订量)，先按箱规向下取整避免加多；但起订量是最优级别（硬门槛），
+//   向下取整若跌破起订量则向上凑到满足起订量的最小箱规倍数（15/20/4→20，45/50/4→52，45/40/4→44）
 // ③暂缓（负数）不考虑起订量/箱规，四舍五入到整数（如 -30.4→-30，-22.5→-23）
 function fcNum(v) {
   if (v === '' || v == null) return NaN;
@@ -3092,8 +3093,12 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
       note = '不加单（低于起订量）';
     } else {
       const base = Math.max(raw, moqV);
-      // v312：向下取整到箱规倍数（宁可少加不多加）；无箱规则向下取整数
-      const target = boxV > 0 ? Math.floor(base / boxV + 1e-9) * boxV : Math.floor(base + 1e-9);
+      // v313：起订量是最优级别（硬门槛）——先按箱规向下取整避免加多，
+      // 但若向下取整会跌破起订量，则向上凑到满足起订量的最小箱规倍数（如 45/起订50/箱规4 → 52）
+      let target = boxV > 0 ? Math.floor(base / boxV + 1e-9) * boxV : Math.floor(base + 1e-9);
+      if (target < moqV) {
+        target = boxV > 0 ? Math.ceil(moqV / boxV - 1e-9) * boxV : Math.ceil(moqV);
+      }
       suggest = target > 0 ? target : 0;
       note = target > 0 ? '加单' : '不加单（不足一箱）';
     }
