@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v320';
+const APP_CODE_VERSION = '20261224v321';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -186,6 +186,7 @@ const YM2_PREV2 = String(M_PREV2.year).slice(-2) + '-' + M_PREV2.month;
       Object.keys(localStorage).forEach(k => { if (k.startsWith('skuv2_')) localStorage.removeItem(k); });
       Object.entries(saved).forEach(([k, v]) => { if (v !== null) try { localStorage.setItem(k, v); } catch (e) {} });
       localStorage.setItem(key, APP_DATA_VERSION);
+      try { if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('skuv2_bigcache_v1'); } catch (e) {}
       console.log('[App] 版本升级，已清空旧缓存但保留密码/同步配置，请重新上传文件');
     }
   } catch (e) { console.warn('[App] 版本检查失败', e); }
@@ -690,7 +691,8 @@ const SYNC_TYPES = [
 const ROLE_BASE_TYPES = ['personnel', 'update_times', 'whitelist'];
 const ROLE_SYNC_TYPES = {
   '': ['personnel', 'nags'], // 角色选择页：只拉名单和排行榜
-  forecast: [...ROLE_BASE_TYPES, 'forecast', 'platform6', 'year_end_qty'],
+  // v321：预测拉取/缓存再精简——whitelist 预测端用不到，不拉
+  forecast: ['personnel', 'update_times', 'forecast', 'platform6', 'year_end_qty'],
   operation: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel'],
   plan: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish'],
   purchase: [...ROLE_BASE_TYPES, 'sales', 'supplier', 'cancel', 'replenish', 'goods', 'usage_guide'],
@@ -1033,9 +1035,8 @@ const Sync = {
 
   // 用 in(chunk_index) 一次查询一批（比 range OFFSET 更快），多批并发，sales/delivery 可并行拉取。
   async _pullChunksBatched(type, total, onProgress) {
-    // v320：按分片总数动态分批，尽量一轮并发拉完（如 platform6 39 片 → 3 批 × 13 片），
-    // 避免固定 BATCH=32 导致「32 片一轮 + 7 片空等一轮」的二次往返
-    const CONCURRENCY = Math.min(8, Math.max(2, Math.ceil(total / 16)));
+    // v321：实测 8~10 并发×每批 4~5 片最优（6平台表 39 片 2.2s → 1.0s；预测 10 片 → 0.5s），一轮并发拉完
+    const CONCURRENCY = Math.min(10, Math.max(2, total));
     const BATCH = Math.min(32, Math.ceil(total / CONCURRENCY));
     const TIMEOUT = 60000; // 单批最长等待 60 秒
     const RETRIES = 2;     // 单批失败再重试 2 次
@@ -1122,6 +1123,8 @@ const Sync = {
     if (!this.enabled || !this.client) return false;
     const { silent = false, only = null } = options;
     try {
+      // v321：大表缓存改存 IndexedDB，先等缓存回填到内存再判断“本地是否为空/未变化”
+      try { if (Store.preloadBigCache) await Store.preloadBigCache(); } catch (e) {}
       // 阶段1：先只读 type + updated_at 清单，避免一次性下载所有 payload 导致超时
       let rows = null, lastErr = null;
       for (let attempt = 0; attempt <= 2; attempt++) {
@@ -1179,7 +1182,7 @@ const Sync = {
       //    失败时记录日志但继续拉取其他类型，避免某一类型异常导致整体失败
       const SMALL_TYPES = ['personnel', 'update_times', 'nags', 'purchase_pwd', 'year_end_qty', 'cancel', 'replenish'];
       todo.sort((a, b) => (SMALL_TYPES.includes(a.type) ? 0 : 1) - (SMALL_TYPES.includes(b.type) ? 0 : 1));
-      const WAVE = 3;
+      const WAVE = 5;
       let completed = 0;
       const results = [];
       for (let i = 0; i < todo.length; i += WAVE) {
@@ -1357,7 +1360,7 @@ const Sync = {
     // 已登录的工作台：交期是全角色热点；运营/计划额外看供应商；采购额外看供应商+补货；都关注催更榜
     // 未登录的角色选择页：也拉人员名单，保证数据库修改后刷新角色页能看到新名字
     let types = ['nags', 'personnel'];
-    if (!onRoleScreen) {
+      if (!onRoleScreen) {
       // v319：按角色只轮询本角色真正需要的表；预测角色不再每 25 秒检查 sales/supplier/cancel/ns_stock
       if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty');
       else if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales');
@@ -1367,6 +1370,7 @@ const Sync = {
     types = types.filter(t => roleTypes.includes(t));
     try {
       let changed = false;
+      const pullTimes = this._getPullTimes();
       for (const t of types) {
         if (!this.shouldSync(t)) continue;
         const { data, error } = await this._withTimeout(
@@ -1375,7 +1379,13 @@ const Sync = {
         );
         if (error) continue;
         const ts = data && data.updated_at;
-        if (!ts || this._lastUpdated[t] === ts) continue; // 没变化就跳过
+        // v321：已拉取到云端同一版本且本地有数据时不再重复下载——
+        // 原实现 _lastUpdated 每次刷新页面都从空开始，登录 25 秒后必然把 30MB 预测/6平台表重下一遍
+        const knownTs = this._lastUpdated[t] || pullTimes[t];
+        const curData = Store.getData(t);
+        const isMeta = ['personnel', 'update_times', 'nags', 'purchase_pwd'].includes(t);
+        const localHasData = isMeta || (Array.isArray(curData) ? curData.length > 0 : !!curData);
+        if (!ts || (knownTs === ts && localHasData)) { if (ts) this._lastUpdated[t] = ts; continue; }
         const payload = await this._pullType(t);
         if (payload == null) { this._lastUpdated[t] = ts; this._markPulled(t, ts); continue; }
         if (t === 'personnel') {
@@ -1453,7 +1463,12 @@ const Sync = {
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, all: true });
     } else {
       const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'supplier', 'cancel', 'replenish'];
-      const criticalForRole = critical.filter(t => roleTypes.includes(t));
+      let criticalForRole = critical.filter(t => roleTypes.includes(t));
+      // v321：预测角色首屏只需主表+年底备货量即可显示核心列（平台/渠道/SKU/运营/2701-2712/备注），
+      // 24MB 的6平台表改到后台拉取，拉完自动刷新补齐全部列/弹窗/公式
+      if (currentRole === 'forecast') {
+        criticalForRole = roleTypes.filter(t => ['personnel', 'update_times', 'forecast', 'year_end_qty'].includes(t));
+      }
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, only: criticalForRole });
     }
     hideGlobalLoading();
@@ -1466,12 +1481,84 @@ const Sync = {
       showToast('✓ 已从云端加载数据', 'success');
       // 后台补齐其余非关键表，不阻塞首屏；auto-refresh 后续也会持续校准
       if (!isAdmin) {
-        const rest = roleTypes.filter(t => !['personnel','nags','sales','ops_detail','est_sales','ns_stock','forecast','platform6','year_end_qty','supplier','cancel','replenish'].includes(t));
-        if (rest.length) this.pull({ silent: true, only: rest }).catch(e => debugLog('[Sync] 后台补齐其余表失败(忽略): ' + (e && e.message)));
+        const doneTypes = (typeof criticalForRole !== 'undefined' && currentRole === 'forecast')
+          ? criticalForRole
+          : ['personnel','nags','sales','ops_detail','est_sales','ns_stock','forecast','platform6','year_end_qty','supplier','cancel','replenish'];
+        const rest = roleTypes.filter(t => !doneTypes.includes(t));
+        if (rest.length) this.pull({ silent: true, only: rest }).then(() => {
+          if (typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); // 预测：6平台表到位后重绘（全部列/公式/弹窗数据补齐）
+        }).catch(e => debugLog('[Sync] 后台补齐其余表失败(忽略): ' + (e && e.message)));
       }
     }
     return ok;
   }
+};
+
+// v321：大表（预测主表/6平台表）本地缓存改存 IndexedDB（原文数组不压缩）：
+// ① 原来 20MB 的 platform6 用 LZString 同步压缩要 3.8 秒，主线程卡死；
+// ② localStorage 只有 ~5MB，两张表根本放不下（v320 全局 _writeSeq 还导致只落盘了最后一张）；
+// ③ IndexedDB 读取 20MB 仅 ~0.1-0.2 秒，刷新页面/换角色可秒开，且不再重复下载云端 30MB。
+const BIG_CACHE_TYPES = ['forecast', 'platform6'];
+const BigCache = {
+  DB: 'skuv2_bigcache_v1', STORE: 'tables', db: null, _opening: null, _queues: {},
+  open() {
+    if (this.db) return Promise.resolve(this.db);
+    if (this._opening) return this._opening;
+    this._opening = new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB 不可用')); return; }
+      let req;
+      try { req = indexedDB.open(this.DB, 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains(this.STORE)) db.createObjectStore(this.STORE); };
+      req.onsuccess = () => { this.db = req.result; resolve(this.db); };
+      req.onerror = () => { this._opening = null; reject(req.error || new Error('IndexedDB 打开失败')); };
+    });
+    return this._opening;
+  },
+  get(type) {
+    return this.open().then(db => new Promise(resolve => {
+      try {
+        const rq = db.transaction(this.STORE, 'readonly').objectStore(this.STORE).get(type);
+        rq.onsuccess = () => resolve(rq.result || null);
+        rq.onerror = () => resolve(null);
+      } catch (e) { resolve(null); }
+    })).catch(() => null);
+  },
+  _enqueue(type, fn) {
+    const prev = this._queues[type] || Promise.resolve();
+    const next = prev.then(fn).catch(e => { debugLog('[BigCache] ' + type + ' 操作失败: ' + (e && e.message)); });
+    this._queues[type] = next;
+    return next;
+  },
+  put(type, value) {
+    return this._enqueue(type, () => this.open().then(db => new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction(this.STORE, 'readwrite');
+        tx.objectStore(this.STORE).put(value, type);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('写入失败'));
+      } catch (e) { reject(e); }
+    })));
+  },
+  del(type) {
+    return this._enqueue(type, () => this.open().then(db => new Promise(resolve => {
+      try {
+        const tx = db.transaction(this.STORE, 'readwrite');
+        tx.objectStore(this.STORE).delete(type);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) { resolve(); }
+    })));
+  },
+  clear() {
+    return this.open().then(db => new Promise(resolve => {
+      try {
+        const tx = db.transaction(this.STORE, 'readwrite');
+        tx.objectStore(this.STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (e) { resolve(); }
+    })).catch(() => {});
+  },
 };
 
 // ===== 数据存储（带LZ压缩+内存缓存，解决大文件超localStorage限制并减少重复解压） =====
@@ -1479,6 +1566,27 @@ const Store = {
   _mergeVersion: 0,   // 任一合并源数据变化时自增，供 Merger.getMergedData 缓存失效判定
   _memCache: new Map(), // 解析后内存缓存：同一 key 避免每次从 localStorage 重复解压/解析
   _key(k) { return 'skuv2_' + k; },
+  // v321：启动时把 IndexedDB 里的大表回填进内存缓存（并清掉 localStorage 里遗留的大表旧缓存释放配额）
+  _bigPreload: null,
+  preloadBigCache() {
+    if (this._bigPreload) return this._bigPreload;
+    try { BIG_CACHE_TYPES.forEach(t => localStorage.removeItem(this._key('data_' + t))); } catch (e) {}
+    try { ['skuv2_data_delivery', 'skuv2_data_delivery_first', 'skuv2_data_delivery_diff'].forEach(k => localStorage.removeItem(k)); } catch (e) {}
+    this._bigPreload = (async () => {
+      for (const t of BIG_CACHE_TYPES) {
+        const full = this._key('data_' + t);
+        if (this._memCache.has(full)) continue;
+        const v = await BigCache.get(t);
+        if (Array.isArray(v) && v.length && !this._memCache.has(full)) this._memCache.set(full, v);
+      }
+      this._bigCacheLoaded = true;
+    })().catch(e => { debugLog('[Store] 大表缓存回填失败(忽略): ' + (e && e.message)); this._bigCacheLoaded = true; })
+      .then(() => {
+        // 刷新恢复会话时首帧可能早于 IndexedDB 回填完成 → 回填后重绘当前工作台
+        try { if (typeof currentRole !== 'undefined' && currentRole && typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); } catch (e) {}
+      });
+    return this._bigPreload;
+  },
   _get(k) {
     try {
       const full = this._key(k);
@@ -1515,14 +1623,22 @@ const Store = {
     if (k === 'data_supplier' || k === 'data_delivery') {
       this._purchaseVersion = (this._purchaseVersion || 0) + 1;
     }
+    // v321：预测主表/6平台表走 IndexedDB（不压缩、不占 localStorage、不卡主线程），内存立即可用
+    const dataType = k.indexOf('data_') === 0 ? k.slice(5) : '';
+    if (BIG_CACHE_TYPES.includes(dataType)) {
+      this._memCache.set(fullKey, v);
+      try { localStorage.removeItem(fullKey); } catch (e) {}
+      BigCache.put(dataType, v);
+      return true;
+    }
     const json = JSON.stringify(v);
-    // v320：>512KB 的大表（platform6 19MB / forecast 等）先写内存缓存立刻返回，
-    // 页面渲染不再被 LZString 同步压缩阻塞 4-5 秒；后台空闲时再异步压缩落盘。
+    // v320/v321：其余 >512KB 表先写内存缓存立刻返回，后台空闲时再异步压缩落盘（按表各自防旧写入覆盖）
     if (json.length > 512 * 1024) {
       this._memCache.set(fullKey, v);
-      const seq = (this._writeSeq = (this._writeSeq || 0) + 1);
+      this._writeSeq = this._writeSeq || {};
+      const seq = (this._writeSeq[k] = (this._writeSeq[k] || 0) + 1);
       setTimeout(() => {
-        if (this._writeSeq !== seq) return; // 已有更新写入，放弃旧快照
+        if (this._writeSeq[k] !== seq) return; // 该表已有更新写入，放弃旧快照
         this._flushLarge(k, json);
       }, 0);
       return true;
@@ -1955,6 +2071,7 @@ const Store = {
 
   clearAll() {
     this._memCache.clear();
+    try { BigCache.clear(); } catch (e) {}
     ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
       localStorage.removeItem(this._key('data_' + t));
     });
@@ -2741,7 +2858,7 @@ const ExcelParser = {
         channel: channel || '', channelSku: sku, isFba: isFba || '', isCombo: isCombo || '',
         isPo: isPo || '', country: country || '', qty: n,
       };
-      row._key = forecastKey(row);
+      row._key = forecastSixKey(row);
       row._skuKey = normalizeText(String(sku));
       const k = row._key;
       const prev = map.get(k);
@@ -3064,14 +3181,22 @@ const OVERWRITE_KEYFN = {
   // 合并主键必须含「采购员(buyer)」与「供应商(supplier)」：
   // 否则同 SKU 不同采购员、或同 SKU+同采购员但不同供应商的行会被塌缩成一行而丢数据。
   supplier: (r) => [r.channel, r.channelSku, r.isFba, r.isCombo, r.country, r.buyer, r.supplier].map(v => normalizeText(String(v || ''))).join('|'),
-  // 预测工作台三表：统一用「渠道+SKU+FBA+组合+PO+国家」五键匹配（与 salesKey 同口径）
+  // 预测工作台三表：主键含平台
   forecast: (r) => forecastKey(r),
   platform6: (r) => forecastKey(r),
-  year_end_qty: (r) => forecastKey(r),
+  // 年底备货量源表没有平台列，仍按六键（渠道+SKU+FBA+组合+PO+国家）
+  year_end_qty: (r) => forecastSixKey(r),
 };
 
-// 预测工作台统一主键：渠道 + 渠道SKU + 是否FBA + 是否组合 + 是否PO + 国家
+// 预测工作台统一主键（v321）：平台 + 渠道 + 渠道SKU + 是否FBA + 是否组合 + 是否PO + 国家
+// 同一渠道+SKU 在不同平台会对应不同运营负责人（如洪静芬 292 行、Amazon/eBay 各自独立），
+// 必须把平台纳入主键，禁止跨平台按渠道+SKU 聚合（否则人名/行数被吞）。
 function forecastKey(r) {
+  return [r.platform, r.channel, r.channelSku, r.isFba, r.isCombo, r.isPo, r.country]
+    .map(v => normalizeText(String(v || ''))).join('|');
+}
+// 六键（不含平台）：用于年底备货量（源表无平台列）以及6平台表匹配的兜底
+function forecastSixKey(r) {
   return [r.channel, r.channelSku, r.isFba, r.isCombo, r.isPo, r.country]
     .map(v => normalizeText(String(v || ''))).join('|');
 }
@@ -3102,7 +3227,10 @@ function fcJoinOpNames(names) {
 }
 
 // 预测主表同键多行聚合：预测/历史等数值列求和，文本列取首个非空值。
-// v319：opManager 不再只取第一行——同键组内所有运营名用「、」拼接，避免人名被吞（如洪静芬 292→98）。
+// v321：主键 = 平台+渠道+SKU+FBA+组合+PO+国家——同渠道+SKU 不同平台各自独立成行，
+// 不再跨平台合并（源表 14631 行 → 仅 2 组同平台完全重复行合并 = 14629 行，洪静芬 292 行完整保留）。
+// 同键组内多个运营名用「、」拼接（防御重复行丢人名），opManager 脏值（0 / -2146826246 等）过滤，
+// 空值由 buildForecastRows 用6平台表同键（同平台）运营负责人回填。
 // 注意：_edited（运营在线编辑值）不从文件读取，保留为空对象，由 ForecastUI 编辑时填入。
 function aggregateForecastRows(rows) {
   // v296：只聚合预测主表自带的数值列（预估 2701-2712 + 发货总量 + 5 个发货月列；历史 2611/2612 保留兼容但不显示）
@@ -3261,15 +3389,14 @@ function fcMatchYearEndQty(row, idx) {
 function buildForecastRows() {
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
-  const p6Map = new Map();
-  // v319：6平台表是未聚合的原始行（17715 行），同键可能对应多个运营负责人；
-  // 汇总每个六键的全部运营名，补全主表聚合时丢失的人名归属（洪静芬 292 行不再只剩 98 行）
-  const p6Ops = new Map();
+  const p6Map = new Map(), p6Map6 = new Map();
+  // v321：6平台表按七键（含平台）精确匹配，不再跨平台/跨运营合并人名；
+  // 仅当七键未命中（源表独有 10 行左右）才退回六键兜底取属性，并保留单一人名。
   p6.forEach(r => {
     const k = forecastKey(r);
     if (!p6Map.has(k)) p6Map.set(k, r);
-    if (!p6Ops.has(k)) p6Ops.set(k, []);
-    if (fcValidOpName(r.opManager)) p6Ops.get(k).push(r.opManager);
+    const k6 = forecastSixKey(r);
+    if (!p6Map6.has(k6)) p6Map6.set(k6, r);
   });
   // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
@@ -3277,11 +3404,12 @@ function buildForecastRows() {
   const out = [];
   main.forEach(r => {
     const k = forecastKey(r);
-    const p = p6Map.get(k) || {};
+    const p = p6Map.get(k) || p6Map6.get(forecastSixKey(r)) || {};
     const merged = { ...r };
-    // v319：人名归属 = 主表 opManager ∪ 6平台表同键全部运营名；nameMatches 按「、」拆分匹配
-    const ops = fcJoinOpNames([r.opManager, ...(p6Ops.get(k) || [])]);
-    if (ops) merged.opManager = ops;
+    // v321：预测表运营负责人为脏值/空时（源表有 0 / -2146826246 共 456 行），用6平台表同平台同键的人名回填
+    if (!fcValidOpName(merged.opManager)) {
+      merged.opManager = fcValidOpName(p.opManager) || '';
+    }
     // v294：6平台表承担主表以外的属性/财务/库存/历史字段，只补主表空缺、不覆盖运营编辑值
     [...PLATFORM6_FIELDS, ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m)].forEach(f => {
       if ((merged[f] === '' || merged[f] == null) && p[f] !== '' && p[f] != null) merged[f] = p[f];
@@ -9008,8 +9136,10 @@ const ForecastUI = {
 
   getData() {
     let data = buildForecastRows();
-    // 非管理员只看自己名下的行；v318 全员只读账号看所有运营的预测
-    if (!this.isAdmin && !this.isReadOnly && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
+    // 非管理员只看自己名下的行；全员只读账号（计划三人等）看所有运营的预测
+    // v321：实时判定只读身份（不依赖 init 时缓存的 isReadOnly），云端名单刚同步/旧缓存也能正确显示
+    const ro = this.isReadOnly || isForecastReadOnly(this.userName);
+    if (!this.isAdmin && !ro && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
     const q = this.skuSearch.trim();
     if (q) data = data.filter(r => normalizeText(r.channelSku).includes(normalizeText(q)));
     if (this.skuBatchSet && this.skuBatchSet.size) data = data.filter(r => this.skuBatchSet.has(normalizeText(r.channelSku)));
@@ -9492,7 +9622,9 @@ Object.assign(ForecastUI, headerMultiSelectMixin('ForecastUI', FORECAST_MULTI_FI
 // 预测看板数据源是 buildForecastRows()，且非管理员只看自己名下——不能用默认的 Merger.getMergedData()
 ForecastUI._hmGetSourceData = function () {
   let data = buildForecastRows();
-  if (!this.isAdmin && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
+  // v321：只读全员账号（计划员）也看全部运营的筛选选项（原来误按本人 opManager 过滤 → 表头筛选项全空）
+  const ro = this.isReadOnly || isForecastReadOnly(this.userName);
+  if (!this.isAdmin && !ro && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
   return data;
 };
 // 预测看板 srcdata 的 displayName 已在 buildForecastRows 投影好，无需 getDeliveryBasedData 兜底（mixin 内 try/catch 会回退到 data）
@@ -9862,15 +9994,19 @@ async function ensureCloudNameSources(role) {
       })
     );
     const results = await Promise.all(jobs);
+    let personnelChanged = false;
     for (const { t, payload } of results) {
       if (payload == null) continue;
       if (t === 'personnel') {
         // 并集合并，避免云端空数组覆盖清空本地名单
         applyPersonnelFromRemote(payload);
+        personnelChanged = true;
       } else {
         Store._set('data_' + t, payload);
       }
     }
+    // v321：名单同步后立即按最新只读身份重绘（计划员旧缓存没有 forecastReadOnly 时，登录即显示全量）
+    if (personnelChanged) { try { refreshCurrentScreen(); } catch (e) {} }
   } catch (e) {
     debugLog('[ensureCloudNameSources] 拉取失败: ' + (e && e.message));
   }
@@ -9995,6 +10131,8 @@ function bootstrap() {
   _bootstrapped = true;
   // 页面加载时初始化 Sync（若内置/本地有配置则自动连云端），避免重复调用；登录后若本地无数据再后台自动拉取。
   Sync.init();
+  // v321：尽早异步回填 IndexedDB 大表缓存到内存（登录时主表/6平台表可秒开）
+  try { Store.preloadBigCache(); } catch (e) {}
   // 一次性清理：移除旧的「9月发货明细底表(delivery)」本地缓存，避免清完云端后被本地旧数据重新推回。
   // 仅执行一次（用 localStorage 标记），后续不受任何影响。
   try {
