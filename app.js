@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v315';
+const APP_CODE_VERSION = '20261224v316';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3107,18 +3107,43 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
 }
 
 // 预测主表投影：与 6平台表合并成最终展示行（主表为底，补表只填空缺，不覆盖运营编辑）
+// v316：年底备货量逐级匹配索引（六键 → 渠道+SKU → 唯一SKU），绝不把不同渠道的备货量相加
+function fcYearEndQtyIndex(yeRows) {
+  const byKey = new Map(), byChanSku = new Map(), bySku = new Map();
+  (yeRows || []).forEach(r => {
+    const q = fcNum(r.qty) || 0;
+    const norm = v => normalizeText(String(v == null ? '' : v));
+    const ch = norm(r.channel), sk = norm(r.channelSku);
+    const full = r._key || forecastKey(r);
+    byKey.set(full, (byKey.get(full) || 0) + q);
+    if (sk) {
+      const cs = ch + '|' + sk;
+      byChanSku.set(cs, (byChanSku.get(cs) || 0) + q);
+      if (!bySku.has(sk)) bySku.set(sk, new Map());
+      const chMap = bySku.get(sk);
+      chMap.set(ch, (chMap.get(ch) || 0) + q);
+    }
+  });
+  return { byKey, byChanSku, bySku };
+}
+function fcMatchYearEndQty(row, idx) {
+  const norm = v => normalizeText(String(v == null ? '' : v));
+  const ch = norm(row.channel), sk = norm(row.channelSku);
+  const full = forecastKey(row);
+  if (idx.byKey.has(full)) return idx.byKey.get(full);
+  const cs = ch + '|' + sk;
+  if (idx.byChanSku.has(cs)) return idx.byChanSku.get(cs);
+  const chMap = idx.bySku.get(sk);
+  if (!chMap) return 0;
+  if (chMap.size === 1) return [...chMap.values()][0]; // 仅一条/单一渠道时才按 SKU 兜底
+  return chMap.has(ch) ? chMap.get(ch) : 0;             // 多渠道时不跨渠道相加
+}
 function buildForecastRows() {
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
   const p6Map = new Map(p6.map(r => [forecastKey(r), r]));
-  // v310：管理员上传的年底备货量（优先六键精确匹配，缺键时按 SKU 兜底）
-  const yeRows = Store.getData('year_end_qty') || [];
-  const yeByKey = new Map(), yeBySku = new Map();
-  yeRows.forEach(r => {
-    yeByKey.set(r._key || forecastKey(r), fcNum(r.qty) || 0);
-    const sk = r._skuKey || normalizeText(String(r.channelSku || ''));
-    if (sk) yeBySku.set(sk, (yeBySku.get(sk) || 0) + (fcNum(r.qty) || 0));
-  });
+  // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
+  const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
   const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
   const out = [];
   main.forEach(r => {
@@ -3135,7 +3160,7 @@ function buildForecastRows() {
     }
     merged._key = k;
     // v310/v311：剩余年底备货量 / 断货日期 / 公式建议 / 公式备注（实时按当前 6平台表上传日期 + 运营在线预估值计算）
-    const yeQty = yeByKey.has(k) ? yeByKey.get(k) : (yeBySku.get(normalizeText(String(r.channelSku || ''))) || 0);
+    const yeQty = fcMatchYearEndQty(r, yeIdx);
     const fc = fcYearEndFormula(merged, uploadDate, yeQty);
     merged.fcYearEndQty = yeQty;
     merged.fcStockoutDate = fc.stockoutDateStr || '';
