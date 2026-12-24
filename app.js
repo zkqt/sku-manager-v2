@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v318';
+const APP_CODE_VERSION = '20261224v319';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -685,6 +685,21 @@ const SYNC_TYPES = [
   { key: 'supplier_meta', label: '供应商上传批次(系统)', hidden: true }, // 隐藏：记录各采购员最近一次上传 supplier 的批次号
 ];
 
+// v319：按当前角色裁剪云端拉取/缓存清单——不必要的大表（delivery/goods/supplier 等）不下载、不写 localStorage。
+// 只影响「读/缓存」，不影响上传推送（shouldSync 仍与 SyncSel.load() 同口径，避免 v280 漏推事故）。
+const ROLE_BASE_TYPES = ['personnel', 'update_times', 'nags', 'purchase_pwd', 'whitelist'];
+const ROLE_SYNC_TYPES = {
+  '': ['personnel', 'nags'], // 角色选择页：只拉名单和排行榜
+  forecast: [...ROLE_BASE_TYPES, 'forecast', 'platform6', 'year_end_qty'],
+  operation: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel'],
+  plan: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish'],
+  purchase: [...ROLE_BASE_TYPES, 'sales', 'supplier', 'cancel', 'replenish', 'goods', 'usage_guide'],
+  admin: SYNC_TYPES.filter(t => !t.localOnly).map(t => t.key),
+};
+function roleSyncTypes(role) {
+  return ROLE_SYNC_TYPES[role || ''] || ROLE_SYNC_TYPES.admin;
+}
+
 // 用户选择要同步的表格（持久化在 localStorage: skuv2_sync_sel）
 const SyncSel = {
   load() {
@@ -1019,7 +1034,7 @@ const Sync = {
   // 用 in(chunk_index) 一次查询一批（比 range OFFSET 更快），多批并发，sales/delivery 可并行拉取。
   async _pullChunksBatched(type, total, onProgress) {
     const BATCH = 32;      // 每批 in 查询 32 个 chunk_index
-    const CONCURRENCY = 10; // 同时 10 批（320 片/轮）
+    const CONCURRENCY = 6;  // v319：同时 6 批（192 片/轮），配合外层 3 表波次，降低请求风暴与超时重试
     const TIMEOUT = 60000; // 单批最长等待 60 秒
     const RETRIES = 2;     // 单批失败再重试 2 次
     const merged = new Array(total); // 按索引预分配，避免乱序合并
@@ -1127,7 +1142,10 @@ const Sync = {
 
       // 跳过仍标记为 localOnly 的表（当前已无本地大表，全部可云端同步）
       // only 非空时（首屏分步拉取），只拉指定类型的表，其余后台补齐
-      const rowsToPull = rows.filter(r => this.shouldSync(r.type) && (!only || only.includes(r.type)));
+      // v319：按角色裁剪需要拉取/缓存的表；options.all=true 时（管理员显式全量）不按角色裁剪
+      const roleTypes = roleSyncTypes(typeof currentRole !== 'undefined' ? currentRole : '');
+      const rowsToPull = rows.filter(r => this.shouldSync(r.type) &&
+        (!only || only.includes(r.type)) && (options.all || roleTypes.includes(r.type)));
       const localUpdateTimes = Store.getUpdateTimes();
 
       // 1. 先跳过未变化的表：以“本机已拉取/推送过的云端时间戳”为准（精确等于才跳过），
@@ -1155,21 +1173,28 @@ const Sync = {
         return true;
       });
 
-      // 2. 按需逐个拉取变化的类型（_pullType 自动处理分片）
+      // 2. 按波次并发拉取变化的类型（小表优先、同时最多 3 张大表，避免上百并发请求互相抢带宽触发超时重试）
       //    失败时记录日志但继续拉取其他类型，避免某一类型异常导致整体失败
+      const SMALL_TYPES = ['personnel', 'update_times', 'nags', 'purchase_pwd', 'year_end_qty', 'cancel', 'replenish'];
+      todo.sort((a, b) => (SMALL_TYPES.includes(a.type) ? 0 : 1) - (SMALL_TYPES.includes(b.type) ? 0 : 1));
+      const WAVE = 3;
       let completed = 0;
-      const results = await Promise.all(todo.map(r => {
-        return this._pullType(r.type).then(payload => {
-          completed++;
-          if (typeof onProgress === 'function') {
-            onProgress('拉取 ' + r.type + ' 完成', Math.round(completed / Math.max(1, todo.length) * 100));
-          }
-          return { type: r.type, payload, updatedAt: r.updated_at };
-        }).catch(e => {
-          debugLog('[Sync] 拉取 ' + r.type + ' 失败: ' + (e && e.message));
-          return null;
-        });
-      }));
+      const results = [];
+      for (let i = 0; i < todo.length; i += WAVE) {
+        const part = await Promise.all(todo.slice(i, i + WAVE).map(r => {
+          return this._pullType(r.type).then(payload => {
+            completed++;
+            if (typeof onProgress === 'function') {
+              onProgress('拉取 ' + r.type + ' 完成', Math.round(completed / Math.max(1, todo.length) * 100));
+            }
+            return { type: r.type, payload, updatedAt: r.updated_at };
+          }).catch(e => {
+            debugLog('[Sync] 拉取 ' + r.type + ' 失败: ' + (e && e.message));
+            return null;
+          });
+        }));
+        results.push(...part);
+      }
 
       // 3. 统一写回 Store；只有真正写成功才记 pulled 时间戳，避免下次刷新被跳过
       let writeFailed = 0;
@@ -1331,12 +1356,13 @@ const Sync = {
     // 未登录的角色选择页：也拉人员名单，保证数据库修改后刷新角色页能看到新名字
     let types = ['nags', 'personnel'];
     if (!onRoleScreen) {
-      // 9月交付字段已统一从销量大表(sales)获取，运营/计划不再依赖发货明细(delivery)；
-      // 故自动刷新不再拉取体积较大的 delivery（约7.4MB），显著加快页面打开速度。
-      // delivery 仍可由管理员手动上传/同步，仅在需要时按需使用。
-      if (currentRole === 'operation' || currentRole === 'plan' || currentRole === 'forecast') types.push('sales', 'supplier', 'cancel', 'ns_stock');
-      if (currentRole === 'purchase') types.push('supplier', 'replenish', 'sales');
+      // v319：按角色只轮询本角色真正需要的表；预测角色不再每 25 秒检查 sales/supplier/cancel/ns_stock
+      if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty');
+      else if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales');
+      else if (currentRole === 'purchase') types.push('supplier', 'replenish', 'sales');
     }
+    const roleTypes = roleSyncTypes(currentRole);
+    types = types.filter(t => roleTypes.includes(t));
     try {
       let changed = false;
       for (const t of types) {
@@ -1419,12 +1445,14 @@ const Sync = {
     // 非管理员：分步拉取——先拉「当前角色立刻要用」的关键表并渲染界面，
     // 其余表（白名单/供货/货品/密码/更新时间等）在后台静默补齐，显著缩短新机首屏等待。
     const isAdmin = (typeof currentRole !== 'undefined' && currentRole === 'admin');
+    const roleTypes = roleSyncTypes(currentRole);
     let ok;
     if (isAdmin) {
-      ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent });
+      ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, all: true });
     } else {
       const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'supplier', 'cancel', 'replenish'];
-      ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, only: critical });
+      const criticalForRole = critical.filter(t => roleTypes.includes(t));
+      ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, only: criticalForRole });
     }
     hideGlobalLoading();
     if (ok) {
@@ -1436,7 +1464,7 @@ const Sync = {
       showToast('✓ 已从云端加载数据', 'success');
       // 后台补齐其余非关键表，不阻塞首屏；auto-refresh 后续也会持续校准
       if (!isAdmin) {
-        const rest = SYNC_TYPES.filter(t => !t.localOnly && !t.hidden && !['personnel','nags','sales','ops_detail','est_sales','ns_stock','forecast','platform6','supplier','cancel','replenish'].includes(t.key)).map(t => t.key);
+        const rest = roleTypes.filter(t => !['personnel','nags','sales','ops_detail','est_sales','ns_stock','forecast','platform6','year_end_qty','supplier','cancel','replenish'].includes(t));
         if (rest.length) this.pull({ silent: true, only: rest }).catch(e => debugLog('[Sync] 后台补齐其余表失败(忽略): ' + (e && e.message)));
       }
     }
@@ -3013,13 +3041,40 @@ function forecastKey(r) {
     .map(v => normalizeText(String(v || ''))).join('|');
 }
 
+// v319：判断运营负责人是否为有效人名（过滤 Excel #N/A 错误码 -2146826246 / 0 等脏值）
+function fcValidOpName(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (/^#(N\/A|REF!|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!)$/i.test(s)) return '';
+  if (/^-\d{6,}$/.test(s)) return '';
+  if (s === '0' || s === '0.0') return '';
+  return s;
+}
+// 把若干人名按规范化去重后拼接（nameMatches 支持「、」分隔，人名过滤天然覆盖全部负责人）
+function fcJoinOpNames(names) {
+  const seen = new Set(), out = [];
+  (names || []).forEach(v => {
+    const s = fcValidOpName(v);
+    if (!s) return;
+    s.split(/[,，、/\n]+/).forEach(n => {
+      const t = n.trim();
+      if (!t) return;
+      const key = normalizeText(t);
+      if (key && !seen.has(key)) { seen.add(key); out.push(t); }
+    });
+  });
+  return out.join('、');
+}
+
 // 预测主表同键多行聚合：预测/历史等数值列求和，文本列取首个非空值。
+// v319：opManager 不再只取第一行——同键组内所有运营名用「、」拼接，避免人名被吞（如洪静芬 292→98）。
 // 注意：_edited（运营在线编辑值）不从文件读取，保留为空对象，由 ForecastUI 编辑时填入。
 function aggregateForecastRows(rows) {
   // v296：只聚合预测主表自带的数值列（预估 2701-2712 + 发货总量 + 5 个发货月列；历史 2611/2612 保留兼容但不显示）
   const numFields = [...MAIN_HIST_MONTHS.map(m => 'h' + m), ...FUTURE_MONTHS.map(m => 'p' + m),
     'shipTotal', ...SHIP_MONTHS.map(m => 's' + m)];
   const map = new Map();
+  const opNames = new Map();
   rows.forEach(r => {
     const k = forecastKey(r);
     if (!k || k === '|||||') return;
@@ -3027,9 +3082,12 @@ function aggregateForecastRows(rows) {
       // 初始化：数值字段清零，文本字段取首行；这样首行也走统一累加逻辑，不会重复计数
       const init = { ...r, _edited: {} };
       numFields.forEach(f => { init[f] = ''; });
+      init.opManager = '';
       map.set(k, init);
+      opNames.set(k, []);
     }
     const out = map.get(k);
+    if (fcValidOpName(r.opManager)) opNames.get(k).push(r.opManager);
     numFields.forEach(f => {
       const a = parseFloat(String(out[f] ?? '').replace(/,/g, ''));
       const b = parseFloat(String(r[f] ?? '').replace(/,/g, ''));
@@ -3037,10 +3095,11 @@ function aggregateForecastRows(rows) {
       else if (out[f] === '' || out[f] == null) out[f] = r[f];
     });
     Object.keys(r).forEach(f => {
-      if (f.startsWith('_') || numFields.includes(f)) return;
+      if (f.startsWith('_') || numFields.includes(f) || f === 'opManager') return;
       if ((out[f] === '' || out[f] == null) && r[f] !== '' && r[f] != null) out[f] = r[f];
     });
   });
+  map.forEach((out, k) => { out.opManager = fcJoinOpNames(opNames.get(k)); });
   return [...map.values()];
 }
 
@@ -3167,7 +3226,16 @@ function fcMatchYearEndQty(row, idx) {
 function buildForecastRows() {
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
-  const p6Map = new Map(p6.map(r => [forecastKey(r), r]));
+  const p6Map = new Map();
+  // v319：6平台表是未聚合的原始行（17715 行），同键可能对应多个运营负责人；
+  // 汇总每个六键的全部运营名，补全主表聚合时丢失的人名归属（洪静芬 292 行不再只剩 98 行）
+  const p6Ops = new Map();
+  p6.forEach(r => {
+    const k = forecastKey(r);
+    if (!p6Map.has(k)) p6Map.set(k, r);
+    if (!p6Ops.has(k)) p6Ops.set(k, []);
+    if (fcValidOpName(r.opManager)) p6Ops.get(k).push(r.opManager);
+  });
   // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
   const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
@@ -3176,6 +3244,9 @@ function buildForecastRows() {
     const k = forecastKey(r);
     const p = p6Map.get(k) || {};
     const merged = { ...r };
+    // v319：人名归属 = 主表 opManager ∪ 6平台表同键全部运营名；nameMatches 按「、」拆分匹配
+    const ops = fcJoinOpNames([r.opManager, ...(p6Ops.get(k) || [])]);
+    if (ops) merged.opManager = ops;
     // v294：6平台表承担主表以外的属性/财务/库存/历史字段，只补主表空缺、不覆盖运营编辑值
     [...PLATFORM6_FIELDS, ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m)].forEach(f => {
       if ((merged[f] === '' || merged[f] == null) && p[f] !== '' && p[f] != null) merged[f] = p[f];
@@ -9659,7 +9730,11 @@ function maybeAutoPull() {
   // 关键修复：不再把 localOnly 的 sales 计入判断（否则本机一旦上传 sales 就永远跳过云端拉取，
   // 导致 cancel/delivery/whitelist 等云端表永不被拉到，表现为“供应商库存匹配不到”“交付列空白”）。
   // 改为：只要任一“云端可同步的关键表”在本机缺失，就后台全量补齐。
-  const cloudTypes = SYNC_TYPES.filter(t => !t.localOnly && !t.hidden).map(t => t.key);
+  // v319：只按当前角色真正需要的表判断缺失，不再因 delivery/goods 等无关表为空触发全量拉取
+  const cloudTypes = roleSyncTypes(currentRole).filter(t => {
+    const def = SYNC_TYPES.find(x => x.key === t);
+    return !def || (!def.localOnly && !def.hidden);
+  });
   const personnelHasData = (() => {
     const p = Store.getPersonnel();
     return (p.purchase || []).length || (p.plan || []).length || (p.operation || []).length || (p.forecast || []).length ||
