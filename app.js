@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v329';
+const APP_CODE_VERSION = '20261224v330';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9180,10 +9180,14 @@ const ForecastUI = {
   tagFilter: { profit: false, after: false }, // v298：负利润/高售后标签筛选（可同时开，取交集）
   shipGroupOpen: false, // v302：全部列视图 7 个发货/交付列分组（默认收起）
   _predict: null,       // v301：预测工具当前编辑状态 { key, row, coef, values }
+  _hiddenCols: null,    // v330：列设置——各视图被隐藏的列（{ core:[f...], all:[f...] }，按账号存本机 localStorage）
+  _pickerOpen: false,
   _predictUndo: null,   // v303：上次「填入在线表」前的快照 { key, sku, prev:{p2701..p2712旧值}, at }，供弹窗撤回
 
   init(userName) {
     this.userName = userName;
+    this._hiddenCols = null; this._pickerOpen = false; // v330：换账号重新读取本人的列显示偏好
+    const _panel = $('#fc-col-picker'); if (_panel) _panel.style.display = 'none';
     this.isAdmin = isRoleAdmin('forecast', userName);
     this.currentPage = 0; this.editing = null;
     this._applyReadOnlyUi();
@@ -9258,6 +9262,85 @@ const ForecastUI = {
   setViewMode(mode) {
     this.viewMode = mode;
     this.renderTable();
+    if (this._pickerOpen) this._renderColPicker(); // v330：切换视图时列设置面板清单跟着换
+  },
+
+  // ---- v330：列设置（运营自选显示/隐藏列；按账号+视图存本机 localStorage，仅影响本人页面，不影响导出）----
+  // 注意前缀不用 skuv2_：启动升级逻辑会清掉所有 skuv2_ 前缀 key，列显示偏好需长期保留
+  _hiddenKey(mode) { return 'fc_colpref_' + mode + '_' + (this.userName || '_'); },
+  _getHiddenCols(mode) {
+    if (!this._hiddenCols) this._hiddenCols = {};
+    if (this._hiddenCols[mode]) return this._hiddenCols[mode];
+    let arr = [];
+    try { arr = JSON.parse(localStorage.getItem(this._hiddenKey(mode)) || '[]'); } catch (e) { arr = []; }
+    if (!Array.isArray(arr)) arr = [];
+    const valid = new Set((mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE).map(c => c.f));
+    this._hiddenCols[mode] = arr.filter(f => valid.has(f));
+    return this._hiddenCols[mode];
+  },
+  isColHidden(f, mode) { return this._getHiddenCols(mode || this.viewMode).includes(f); },
+  _saveHiddenCols(mode) {
+    try { localStorage.setItem(this._hiddenKey(mode), JSON.stringify(this._getHiddenCols(mode))); } catch (e) {}
+  },
+  setColVisible(f, visible) {
+    const mode = this.viewMode;
+    const list = this._getHiddenCols(mode);
+    const idx = list.indexOf(f);
+    if (!visible && idx === -1) list.push(f);
+    if (visible && idx !== -1) list.splice(idx, 1);
+    this._saveHiddenCols(mode);
+    this.renderTable();
+    const cnt = $('#fc-col-picker-count');
+    if (cnt) {
+      const total = (mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE).length;
+      cnt.textContent = `已隐藏 ${list.length}/${total}`;
+    }
+  },
+  showAllCols() {
+    this._hiddenCols = this._hiddenCols || {};
+    this._hiddenCols[this.viewMode] = [];
+    this._saveHiddenCols(this.viewMode);
+    this.renderTable();
+    this._renderColPicker();
+  },
+  toggleColPicker(e) {
+    if (e && e.stopPropagation) e.stopPropagation();
+    const panel = $('#fc-col-picker');
+    if (!panel) return;
+    if (this._pickerOpen) { this.closeColPicker(); return; }
+    this._pickerOpen = true;
+    this._renderColPicker();
+    panel.style.display = 'block';
+    const btn = $('#fc-col-picker-btn'); if (btn) btn.classList.add('btn-primary');
+    if (!this._onDocClickColPicker) {
+      this._onDocClickColPicker = (ev) => {
+        if (!this._pickerOpen) return;
+        const p = $('#fc-col-picker'), b = $('#fc-col-picker-btn');
+        if ((p && p.contains(ev.target)) || (b && b.contains(ev.target))) return;
+        this.closeColPicker();
+      };
+      document.addEventListener('click', this._onDocClickColPicker);
+      document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && this._pickerOpen) this.closeColPicker(); });
+    }
+  },
+  closeColPicker() {
+    this._pickerOpen = false;
+    const panel = $('#fc-col-picker'); if (panel) panel.style.display = 'none';
+    const btn = $('#fc-col-picker-btn'); if (btn) btn.classList.remove('btn-primary');
+  },
+  _renderColPicker() {
+    const panel = $('#fc-col-picker'); if (!panel) return;
+    const mode = this.viewMode;
+    const base = mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
+    const hidden = this._getHiddenCols(mode);
+    const items = base.map(c => {
+      const on = !hidden.includes(c.f);
+      return `<label title="${escapeHtml(c.l)}"><input type="checkbox" data-col="${escapeHtml(c.f)}" ${on ? 'checked' : ''} onchange="ForecastUI.setColVisible(this.getAttribute('data-col'), this.checked)"><span>${escapeHtml(c.l)}</span></label>`;
+    }).join('');
+    panel.innerHTML = `<div class="fc-col-picker-head"><strong>${mode === 'all' ? '全部列' : '精简'} · 列设置</strong><span id="fc-col-picker-count">已隐藏 ${hidden.length}/${base.length}</span><button type="button" class="fc-col-picker-x" onclick="ForecastUI.closeColPicker()" title="关闭">✕</button></div>
+      <div class="fc-col-picker-actions"><button type="button" class="btn-sm" onclick="ForecastUI.showAllCols()" title="清除本视图的隐藏设置，恢复显示全部列">全部显示</button><span>勾选=显示，取消=隐藏</span></div>
+      <div class="fc-col-picker-list">${items}</div>
+      <div class="fc-col-picker-note">仅影响你自己页面的显示（存本机，按账号区分），不影响导出；精简/全部列分别记忆。</div>`;
   },
 
   renderTable() {
@@ -9269,8 +9352,13 @@ const ForecastUI = {
     this.filteredData = data;
     this.currentPage = Math.min(this.currentPage, Math.max(0, Math.ceil(data.length / PAGE_SIZE) - 1));
     const pageData = getPageData(data, this.currentPage);
-    // v302：全部列视图下，7 个「X月待装柜…物流未处理」列做成 Excel 式分组：默认收起为一列，点 ＋ 展开、－ 收起
-    const baseCols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
+    // v330：列设置——按当前视图的隐藏清单过滤后再做发货分组收起
+    const allBaseCols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
+    const hiddenSet = new Set(this._getHiddenCols(this.viewMode));
+    const baseCols = allBaseCols.filter(c => !hiddenSet.has(c.f));
+    // 列设置按钮显示已隐藏数量
+    const pickerBtn = $('#fc-col-picker-btn');
+    if (pickerBtn) pickerBtn.textContent = hiddenSet.size ? `🧩 列设置（已隐藏 ${hiddenSet.size}）` : '🧩 列设置';
     let cols = baseCols;
     if (this.viewMode === 'all' && !this.shipGroupOpen) {
       const collapsed = []; let added = false;
