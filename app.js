@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v313';
+const APP_CODE_VERSION = '20261224v314';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8692,59 +8692,103 @@ const FORECAST_COLS_ALL = [
   { f: 'afterSalesRate', l: '售后率' },
 ];
 
-// v302：SKU 详情弹窗的历史销量趋势图（2025-1 – 2026-12 共 24 个月，折线 + 面积 + 最新点高亮）
+// v314：SKU 详情弹窗销量趋势图（2025-1 – 2026-12 历史 + 2701–2712 在线实时预估，标历史最高/最低点与数值）
 function fcHistTrendSvg(row) {
-  const months = HIST2_MONTHS.concat(HIST_MONTHS);
-  const data = months.map((m, i) => {
-    const v = parseFloat(String(row['h' + m] ?? '').replace(/,/g, ''));
-    return { m, i, v: isNaN(v) ? null : v };
-  });
-  const nums = data.filter(d => d.v != null);
-  if (!nums.length) return '<div class="fc-trend-empty">暂无历史销量数据</div>';
-  const W = 640, H = 150, L = 36, R = 12, T = 12, B = 22;
-  const maxV = Math.max(...nums.map(d => d.v));
-  const top = maxV > 0 ? maxV * 1.15 : 1;
-  const n = data.length;
+  const histMonths = HIST2_MONTHS.concat(HIST_MONTHS);
+  const futMonths = FUTURE_MONTHS;
+  const months = histMonths.concat(futMonths);
+  const parseV = (v) => {
+    const n = parseFloat(String(v ?? '').replace(/,/g, ''));
+    return isNaN(n) ? null : n;
+  };
+  const data = months.map((m, i) => ({
+    m, i, fut: i >= histMonths.length,
+    v: parseV(i < histMonths.length ? row['h' + m] : row['p' + m])
+  }));
+  const histNums = data.filter(d => !d.fut && d.v != null);
+  const futNums = data.filter(d => d.fut && d.v != null);
+  if (!histNums.length && !futNums.length) return '<div class="fc-trend-empty">暂无历史销量及在线预估数据</div>';
+  // 只画到最后一个有预估值的月份，避免右侧大片空白；至少覆盖 24 个历史月
+  const n = Math.max(histMonths.length, futNums.length ? futNums[futNums.length - 1].i + 1 : histMonths.length);
+  const shown = data.slice(0, n);
+  const allNums = shown.filter(d => d.v != null);
+  const maxV = Math.max(...allNums.map(d => d.v));
+  const minV = Math.min(...allNums.map(d => d.v));
+  const W = 680, H = 162, L = 38, R = 16, T = 24, B = 24;
+  const top = maxV > 0 ? maxV * 1.22 : 1;
+  const bottom = minV < 0 ? minV * 1.15 : 0;
   const x = (i) => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0.5);
-  const y = (v) => T + (H - T - B) * (1 - v / top);
-  const baseY = H - B;
-  // 按连续有值的点分段画线/面积（缺月留断点）
-  const segs = []; let cur = [];
-  data.forEach(d => {
-    if (d.v != null) cur.push([x(d.i), y(d.v)]);
-    else if (cur.length) { segs.push(cur); cur = []; }
-  });
-  if (cur.length) segs.push(cur);
-  const lines = segs.map(pts => `<polyline points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
-  const areas = segs.map(pts => {
-    if (pts.length < 2) return '';
-    const firstX = pts[0][0].toFixed(1), lastX = pts[pts.length - 1][0].toFixed(1);
-    return `<polygon points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')} ${lastX},${baseY} ${firstX},${baseY}" fill="rgba(37,99,235,0.10)"/>`;
-  }).join('');
-  const ticks = [0, maxV / 2, maxV];
+  const y = (v) => T + (H - T - B) * (1 - (v - bottom) / (top - bottom));
+  const baseY = y(Math.max(0, bottom));
+  // 按连续有值的点分段画线/面积（缺月留断点）；未来段从最后一个历史点接续
+  const toSegs = (pts) => {
+    const segs = []; let cur = [];
+    pts.forEach(d => {
+      if (d.v != null) cur.push([x(d.i), y(d.v)]);
+      else if (cur.length) { segs.push(cur); cur = []; }
+    });
+    if (cur.length) segs.push(cur);
+    return segs;
+  };
+  const histSegs = toSegs(shown.filter(d => !d.fut));
+  const lastHist = histNums.length ? histNums[histNums.length - 1] : null;
+  const futPts = shown.filter(d => d.fut);
+  if (lastHist && futPts.length && futPts[0].v != null) futPts.unshift(lastHist); // 2612 → 2701 连线
+  const futSegs = toSegs(futPts);
+  const drawSeries = (segs, color, fill, dashed, width) => {
+    const lines = segs.map(pts => `<polyline points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"${dashed ? ' stroke-dasharray="5 3"' : ''}/>`).join('');
+    const areas = segs.map(pts => {
+      if (pts.length < 2) return '';
+      const firstX = pts[0][0].toFixed(1), lastX = pts[pts.length - 1][0].toFixed(1);
+      return `<polygon points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')} ${lastX},${baseY} ${firstX},${baseY}" fill="${fill}"/>`;
+    }).join('');
+    return areas + lines;
+  };
+  const series = drawSeries(histSegs, '#2563eb', 'rgba(37,99,235,0.10)', false, 1.8) +
+    drawSeries(futSegs, '#ea580c', 'rgba(234,88,12,0.10)', true, 2);
+  const ticks = bottom < 0 ? [bottom, 0, maxV / 2, maxV] : [0, maxV / 2, maxV];
   const grid = ticks.map((v, i) => {
     const yy = y(v).toFixed(1);
     return `<line x1="${L}" y1="${yy}" x2="${W - R}" y2="${yy}" stroke="#e2e8f0" stroke-width="1"${i > 0 ? ' stroke-dasharray="3 3"' : ''}/>` +
-      `<text x="${L - 6}" y="${(parseFloat(yy) + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#94a3b8">${Math.round(ticks[i])}</text>`;
+      `<text x="${L - 6}" y="${(parseFloat(yy) + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#94a3b8">${Math.round(v)}</text>`;
   }).join('');
-  const xTicks = [0, 6, 12, 18, 23].filter(i => i < n).map(i => {
+  const tickIdx = [0, 6, 12, 18, 23, 24, 30, 35].filter(i => i < n);
+  if (n - 1 >= histMonths.length && !tickIdx.includes(n - 1)) tickIdx.push(n - 1);
+  const xTicks = tickIdx.sort((a, b) => a - b).map(i => {
     const anchor = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
-    return `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" font-size="9" fill="#94a3b8">${months[i]}</text>`;
+    return `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" font-size="9" fill="${i >= histMonths.length ? '#c2410c' : '#94a3b8'}">${months[i]}</text>`;
   }).join('');
-  const dots = data.filter(d => d.v != null).map(d => {
-    const isLast = d.i === n - 1;
-    const r = isLast ? 3.6 : 2.2, fill = isLast ? '#ea580c' : '#2563eb';
-    return `<circle cx="${x(d.i).toFixed(1)}" cy="${y(d.v).toFixed(1)}" r="${r}" fill="${fill}" stroke="#fff" stroke-width="1"><title>${months[d.i]}：${d.v}</title></circle>`;
+  // 2612 / 2701 之间的竖向分界线（历史 vs 在线预估）
+  const splitX = x(histMonths.length - 0.5);
+  const divider = futNums.length ? `<line x1="${splitX.toFixed(1)}" y1="${T - 4}" x2="${splitX.toFixed(1)}" y2="${baseY}" stroke="#fdba74" stroke-width="1" stroke-dasharray="3 3"/>` : '';
+  const dots = shown.filter(d => d.v != null).map(d => {
+    const r = d.fut ? 2.8 : 2.2, fill = d.fut ? '#ea580c' : '#2563eb';
+    return `<circle cx="${x(d.i).toFixed(1)}" cy="${y(d.v).toFixed(1)}" r="${r}" fill="${fill}" stroke="#fff" stroke-width="1"><title>${d.fut ? '在线预估' : '历史'} ${d.m}：${d.v}</title></circle>`;
   }).join('');
-  const last12 = data.slice(-12).filter(d => d.v != null).map(d => d.v);
+  // v314：历史最高/最低销量点与数值直接标在图上
+  const peak = histNums.length ? histNums.reduce((a, b) => b.v > a.v ? b : a) : null;
+  const trough = histNums.length ? histNums.reduce((a, b) => b.v < a.v ? b : a) : null;
+  const markPoint = (d, text, color, dy) => {
+    if (!d) return '';
+    const cx = x(d.i).toFixed(1), cy = y(d.v).toFixed(1);
+    const anchor = d.i <= 1 ? 'start' : (d.i >= n - 2 ? 'end' : 'middle');
+    return `<circle cx="${cx}" cy="${cy}" r="4.2" fill="${color}" stroke="#fff" stroke-width="1.5"/>` +
+      `<text x="${cx}" y="${(y(d.v) + dy).toFixed(1)}" text-anchor="${anchor}" font-size="10" font-weight="700" fill="${color}" stroke="#fff" stroke-width="3" paint-order="stroke">${text}</text>`;
+  };
+  const marks = (peak ? markPoint(peak, '峰值 ' + peak.v, '#dc2626', -10) : '') +
+    (trough && (!peak || trough.i !== peak.i) ? markPoint(trough, '最低 ' + trough.v, '#059669', 15) : '');
+  const last12 = histNums.slice(-12).map(d => d.v);
   const avg12 = last12.length ? last12.reduce((a, b) => a + b, 0) / last12.length : null;
-  const peak = nums.reduce((a, b) => b.v > a.v ? b : a);
+  const futSum = futNums.length ? futNums.reduce((s, d) => s + d.v, 0) : null;
   const summary = [
     avg12 != null ? `近12月均值 ${Math.round(avg12 * 10) / 10}` : '',
-    `峰值 ${peak.v}（${months[peak.i]}）`
+    peak ? `历史最高 ${peak.v}（${peak.m}）` : '',
+    trough ? `历史最低 ${trough.v}（${trough.m}）` : '',
+    futSum != null ? `在线预估合计 ${Math.round(futSum * 10) / 10}（${futNums[0].m}–${futNums[futNums.length - 1].m}）` : ''
   ].filter(Boolean).join(' · ');
   return `<div class="fc-trend-wrap">
-    <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量趋势图">${grid}${areas}${lines}${xTicks}${dots}</svg></div>
+    <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span><span class="fc-leg-hint">红点=历史最高 · 绿点=历史最低</span></div>
+    <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${marks}</svg></div>
     <div class="fc-trend-summary">${escapeHtml(summary)}</div>
   </div>`;
 }
@@ -9093,7 +9137,7 @@ const ForecastUI = {
       </div>
       <h4 style="margin:0 0 10px;font-size:14px">关键属性</h4>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px">${sixHtml}</div>
-      <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12</h4>
+      <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12 · 在线实时预估</h4>
       ${fcHistTrendSvg(row)}
       ${histHtml}
       <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销(T-2)×0.6+正常库存月销(T)×0.4，历史数据不占主表列宽，在此查看。</p>`;
