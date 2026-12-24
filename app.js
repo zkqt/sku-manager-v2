@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v333';
+const APP_CODE_VERSION = '20261224v334';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9725,14 +9725,13 @@ const ForecastUI = {
         const num = (v !== '' && v != null && !isNaN(parseFloat(String(v)))) ? ` data-fcnum="${escapeHtml(String(v))}"` : '';
         return `<div class="fc-detail-item"><label>${m}</label><span${num}>${fieldVal(v)}</span></div>`;
       }).join('') + '</div>';
-    // v333：渠道1 同 SKU 其他平台运营的在线预估（历史销量下面，放平台 / 运营 / 预估合计；没有就不显示）
+    // v333/v334：渠道1 同 SKU 其他平台运营的在线预估（历史销量下面，放平台 / 运营 / 2701–2707 各月预估；没有就不显示）
+    const othMonths = FUTURE_MONTHS.slice(0, 7);
     const othHtml = ch1Others.length
-      ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估 <span style="font-size:11px;color:var(--text-muted);font-weight:400">（不含本运营，2701–2712 合计）</span></h4>
-        <table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营</th><th style="text-align:right">在线预估合计</th></tr></thead><tbody>` +
-        ch1Others.map(g => {
-          const total = FUTURE_MONTHS.reduce((s2, m) => s2 + (g.vals[m] || 0), 0);
-          return `<tr><td>${escapeHtml(g.platform || '-')}</td><td>${escapeHtml(g.opManager || '-')}</td><td style="text-align:right;font-variant-numeric:tabular-nums">${Math.round(total * 10) / 10}</td></tr>`;
-        }).join('') + `</tbody></table>`
+      ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估 <span style="font-size:11px;color:var(--text-muted);font-weight:400">（不含本运营，2701–2707 各月预估）</span></h4>
+        <table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营负责人</th>${othMonths.map(m => `<th style="text-align:right">${m}</th>`).join('')}</tr></thead><tbody>` +
+        ch1Others.map(g => `<tr><td>${escapeHtml(g.platform || '-')}</td><td>${escapeHtml(g.opManager || '-')}</td>` +
+          othMonths.map(m => { const v = g.vals[m]; return `<td style="text-align:right;font-variant-numeric:tabular-nums">${v == null ? '0' : (Math.round(v * 10) / 10)}</td>`; }).join('') + `</tr>`).join('') + `</tbody></table>`
       : '';
     const body = `
       <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
