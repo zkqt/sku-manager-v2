@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v317';
+const APP_CODE_VERSION = '20261224v318';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1563,6 +1563,8 @@ const Store = {
       if (!Array.isArray(p.admins[r])) p.admins[r] = [];
     });
     if (!Array.isArray(p.categoryManagers)) p.categoryManagers = [];
+    // v318：预测看板全员只读名单（计划人员等，可看所有运营的预测但不能改/上传）
+    if (!Array.isArray(p.forecastReadOnly)) p.forecastReadOnly = [];
     return p;
   },
   setPersonnel(p) {
@@ -5309,6 +5311,10 @@ const AdminUI = {
     const p = Store.getPersonnel();
     const name = p[role][idx];
     p[role].splice(idx, 1);
+    // v318：从预测名单删除时同步撤销全员只读权限
+    if (role === 'forecast' && Array.isArray(p.forecastReadOnly)) {
+      p.forecastReadOnly = p.forecastReadOnly.filter(n => normalizeText(n) !== normalizeText(name));
+    }
     Store.setPersonnel(p);
     Store.addHistory({ user: '管理员', role: 'admin', action: '删除人员', detail: role + ': ' + name });
     this.renderPersonnel();
@@ -5321,6 +5327,10 @@ const AdminUI = {
     const idx = p[role].indexOf(name);
     if (idx < 0) return;
     p[role].splice(idx, 1);
+    // v318：从预测名单删除时同步撤销全员只读权限
+    if (role === 'forecast' && Array.isArray(p.forecastReadOnly)) {
+      p.forecastReadOnly = p.forecastReadOnly.filter(n => normalizeText(n) !== normalizeText(name));
+    }
     Store.setPersonnel(p);
     Store.addHistory({ user: '管理员', role: 'admin', action: '删除人员', detail: role + ': ' + name });
     this.renderPersonnel();
@@ -8857,23 +8867,30 @@ const ForecastUI = {
     this.userName = userName;
     this.isAdmin = isRoleAdmin('forecast', userName);
     this.currentPage = 0; this.editing = null;
-    const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
-    const badgeEl = $('#forecast-username');
-    if (badgeEl) badgeEl.innerHTML = escapeHtml(userName) + badge;
+    this._applyReadOnlyUi();
     this.renderLastUpdate();
     // v302：窗口尺寸变化时重算冻结列偏移
     if (!this._onResize) { this._onResize = () => { if (this.userName) this.applyFrozenOffsets(); }; window.addEventListener('resize', this._onResize); }
     requestAnimationFrame(() => this.renderTable());
   },
 
+  // v318：全员只读身份的 UI 状态（隐藏清空发货总量按钮、显示只读徽章）
+  _applyReadOnlyUi() {
+    this.isReadOnly = !this.isAdmin && isForecastReadOnly(this.userName);
+    const badgeEl = $('#forecast-username');
+    if (badgeEl) {
+      const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>`
+        : (this.isReadOnly ? ` <span class="admin-badge" style="background:#64748b">只读·全员</span>` : '');
+      badgeEl.innerHTML = escapeHtml(this.userName) + badge;
+    }
+    const clr = $('#fc-clear-ship-total');
+    if (clr) clr.style.display = this.isReadOnly ? 'none' : '';
+  },
+
   refresh() {
     if (!this.userName) return;
     this.isAdmin = isRoleAdmin('forecast', this.userName);
-    const badgeEl = $('#forecast-username');
-    if (badgeEl) {
-      const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
-      badgeEl.innerHTML = escapeHtml(this.userName) + badge;
-    }
+    this._applyReadOnlyUi();
     this.renderTable();
     this.renderLastUpdate();
   },
@@ -8885,8 +8902,8 @@ const ForecastUI = {
 
   getData() {
     let data = buildForecastRows();
-    // 非管理员只看自己名下的行
-    if (!this.isAdmin && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
+    // 非管理员只看自己名下的行；v318 全员只读账号看所有运营的预测
+    if (!this.isAdmin && !this.isReadOnly && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
     const q = this.skuSearch.trim();
     if (q) data = data.filter(r => normalizeText(r.channelSku).includes(normalizeText(q)));
     if (this.skuBatchSet && this.skuBatchSet.size) data = data.filter(r => this.skuBatchSet.has(normalizeText(r.channelSku)));
@@ -8959,8 +8976,8 @@ const ForecastUI = {
     }
 
     let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
-    // v302：操作列冻结在最左；v304：冻结表头 z-index 必须高于普通表头（10），否则横向滚动时滚动的普通 th 会盖住冻结列名
-    html += '<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:86px;z-index:13">操作</th>';
+    // v302：操作列冻结在最左；v318：全员只读账号不显示操作列（禁止打开可填入的预测工具）
+    if (!this.isReadOnly) html += '<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:86px;z-index:13">操作</th>';
     cols.forEach((c) => {
       const clsList = [];
       if (isFrozen(c)) clsList.push('frozen');
@@ -8988,7 +9005,7 @@ const ForecastUI = {
       const key = row._key != null ? row._key : forecastKey(row);
       const keyJs = escapeJsString(key);
       html += '<tr>';
-      html += `<td class="frozen frozen-corner fc-op-col" style="left:0"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
+      if (!this.isReadOnly) html += `<td class="frozen frozen-corner fc-op-col" style="left:0"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
       cols.forEach((c) => {
         if (c.groupCollapsed) {
           html += `<td class="fc-group-collapsed" title="7 列已收起，点表头 ＋ 展开">—</td>`;
@@ -9012,7 +9029,7 @@ const ForecastUI = {
           if (fcNegativeProfit(row)) tags += '<span class="fc-tag fc-tag-profit">负利润</span>';
           if (fcHighAfterSales(row)) tags += '<span class="fc-tag fc-tag-after">高售后</span>';
           html += `<td${tdAttr}>${tags}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></td>`;
-        } else if (c.edit) {
+        } else if (c.edit && !this.isReadOnly) {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
           const cellCls = edited ? 'editable fc-edited' : 'editable';
           html += `<td${tdAttr}><span class="${cellCls}" onclick="ForecastUI.startEdit(${ri}, '${c.f}', this)" title="点击编辑（自动保存云端）">${escapeHtml(val) || '<span style="color:#bbb">—</span>'}</span></td>`;
@@ -9071,6 +9088,7 @@ const ForecastUI = {
 
   // v309：一键清空「发货总量」——给有值的行写 _edited.shipTotal=''（覆盖底表值，页面显示 —），整表推云端保存
   clearShipTotal() {
+    if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
     const all = Store.getData('forecast') || [];
     if (!all.length) { showToast('暂无预测数据', 'error'); return; }
     const curVal = (r) => {
@@ -9108,6 +9126,7 @@ const ForecastUI = {
 
   // ---- 在线编辑：点击单元格改值，失焦即保存并推云端 ----
   startEdit(rowIdx, field, cell) {
+    if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
     if (this.editing) return;
     if (typeof FcRangeSum !== 'undefined' && FcRangeSum.shouldSuppressClick()) return; // v297：框选拖动不触发编辑
     const pageData = getPageData(this.filteredData, this.currentPage);
@@ -9134,6 +9153,7 @@ const ForecastUI = {
   },
 
   saveEdit(row, field, oldVal, newVal) {
+    if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
     const all = Store.getData('forecast') || [];
     const k = row._key != null ? row._key : forecastKey(row);
     const idx = all.findIndex(r => forecastKey(r) === k);
@@ -9198,6 +9218,7 @@ const ForecastUI = {
 
   // ---- 行内预测工具：按品类系数逐月递推，运营可改默认值、自动跳数值，并一键填入在线表 2701–2712 ----
   openPredictTool(key) {
+    if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
     const row = buildForecastRows().find(r => forecastKey(r) === key) || (this.filteredData || []).find(r => r._key === key);
     if (!row) return;
     const coef = fcPredictCoef(row);
@@ -9269,6 +9290,7 @@ const ForecastUI = {
 
   // 一键把工具里的 2701–2712 填入在线表本行（写 _edited，自动同步云端）；v303 填入前快照旧值供「撤回在线表修改」
   applyPredictToRow() {
+    if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
     const s = this._predict;
     if (!s) return;
     const all = Store.getData('forecast') || [];
@@ -9304,6 +9326,7 @@ const ForecastUI = {
 
   // v303：撤回上一次「填入在线表」——只把本行 2701–2712 恢复为填入前的值，预测备注等其他列不动
   undoPredictApply() {
+    if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
     const u = this._predictUndo;
     if (!u) { showToast('没有可撤回的填入记录', 'error'); return; }
     const all = Store.getData('forecast') || [];
@@ -9417,6 +9440,15 @@ function getCategoryManager(name) {
   return list.find(m => normalizeText(m.name) === normalizeText(name)) || null;
 }
 
+// v318：预测看板全员只读身份（计划人员等）——可看所有运营的预测，禁止在线编辑/清空/上传
+function isForecastReadOnly(name) {
+  if (!name) return false;
+  if (typeof isRoleAdmin === 'function' && isRoleAdmin('forecast', name)) return false; // 管理员优先
+  const list = (Store.getPersonnel().forecastReadOnly) || [];
+  const n = normalizeText(name);
+  return list.some(x => normalizeText(x) === n);
+}
+
 function checkNameInData(role, name) {
   const nameNorm = normalizeText(name);
   const personnel = Store.getPersonnel();
@@ -9437,8 +9469,8 @@ function checkNameInData(role, name) {
            whitelist.some(r => nameMatches(r.buyer, name));
   }
   if (role === 'forecast') {
-    // v305：预测看板独立登录名单（人员管理 → 预测）；名单已配置时只认名单 + 预测管理员，
-    // 名单未配置（旧数据/首次）时回退 6平台表「运营负责人」，保证仍可登录
+    // v305：预测看板独立登录名单（人员管理 → 预测）；v318 增加全员只读名单（计划三人）
+    if (isForecastReadOnly(name)) return true;
     if ((personnel.forecast || []).length > 0) return false;
     const p6 = Store.getData('platform6') || [];
     return p6.some(r => nameMatches(r.opManager, name));
@@ -9681,7 +9713,7 @@ function applyPersonnelFromRemote(payload) {
   const arr = x => Array.isArray(x) ? x : [];
   // 云端完全没有任何名单数据时，保留本地（避免首次使用/云端空副本清空本地名单）
   const cloudHasAny =
-    arr(payload.purchase).length + arr(payload.plan).length + arr(payload.operation).length + arr(payload.forecast).length > 0 ||
+    arr(payload.purchase).length + arr(payload.plan).length + arr(payload.operation).length + arr(payload.forecast).length + arr(payload.forecastReadOnly).length > 0 ||
     arr(payload.categoryManagers).length > 0 ||
     (payload.admins && (arr(payload.admins.purchase).length + arr(payload.admins.plan).length + arr(payload.admins.operation).length + arr(payload.admins.forecast).length) > 0);
   if (!cloudHasAny) return;
@@ -9693,6 +9725,7 @@ function applyPersonnelFromRemote(payload) {
     plan: arr(payload.plan),
     operation: arr(payload.operation),
     forecast: arr(payload.forecast),
+    forecastReadOnly: arr(payload.forecastReadOnly),
     categoryManagers: arr(payload.categoryManagers),
     admins: {
       purchase: arr((payload.admins || {}).purchase),
