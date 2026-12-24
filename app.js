@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v325';
+const APP_CODE_VERSION = '20261224v326';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8963,10 +8963,12 @@ const FORECAST_COLS_CORE = [
 // 优先级/30d/加权月销/正常月销/接单可取消天数/最新gmw/国内处理）以及历史月份列（历史全放 SKU 弹窗）。
 // 保留显示名称/大类/销售状态供筛选，其余为看板仍需要的库存/交付/利润字段。
 const FORECAST_COLS_ALL = [
-  ...FORECAST_COLS_CORE,
+  // v326：大类紧跟「渠道SKU」（原在品类后），核心列视图保持不变
+  ...FORECAST_COLS_CORE.slice(0, 3),
+  { f: 'bigCategory', l: '大类', filter: 'multi', filterKey: 'big-category' },
+  ...FORECAST_COLS_CORE.slice(3),
   { f: 'goodsId', l: '货品ID', filter: 'multi', filterKey: 'goods-id' },
   { f: 'displayName', l: '品类', filter: 'multi', filterKey: 'name' },
-  { f: 'bigCategory', l: '大类', filter: 'multi', filterKey: 'big-category' },
   { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status', compact: true },
   // v302：采购员/计划负责人挪进 SKU 详情弹窗，主表删除这两列
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
