@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v321';
+const APP_CODE_VERSION = '20261224v322';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3423,6 +3423,8 @@ function buildForecastRows() {
     const yeQty = fcMatchYearEndQty(r, yeIdx);
     const fc = fcYearEndFormula(merged, uploadDate, yeQty);
     merged.fcYearEndQty = yeQty;
+    // v322：弹窗展示「可售天数」= 公式中实时算出的天数（保留 1 位小数）
+    merged.fcAvailableDays = (fc.availableDays != null && isFinite(fc.availableDays)) ? Math.round(fc.availableDays * 10) / 10 : '';
     merged.fcStockoutDate = fc.stockoutDateStr || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
@@ -8958,6 +8960,8 @@ const FORECAST_COLS_ALL = [
   { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
   { f: 'inTransit', l: '在途(T-2)' },
   { f: 'domesticStock', l: '国内实仓库存(T)' },
+  // v322：未收订单紧跟国内实仓库存（原在利润率之后）
+  { f: 'domesticOrder', l: '未收订单(T)' },
   // v310：按用户要求仅从看板显示删除「在库可售天数 / 在库+在途可售天数」，解析保留
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
@@ -8976,7 +8980,6 @@ const FORECAST_COLS_ALL = [
   { f: 'cumulativeProfit', l: '累计利润率' },
   { f: 'realProfit', l: '实时利润率' },
   { f: 'forecastProfit', l: '预估利润率' },
-  { f: 'domesticOrder', l: '未收订单(T)' },
   { f: 'approvalNote', l: '陈总年底备货备注' },
   // v310/v311：剩余年底备货量 + 年底备货量公式两列（紧跟陈总年底备货备注后）
   { f: 'fcYearEndQty', l: '剩余年底备货量', compact: true, minW: 76 },
@@ -9424,7 +9427,9 @@ const ForecastUI = {
     // 等级/30D/公司级别销量 是用户对 6平台表三列的业务叫法（priority / 30d(T-2) / 计算值）
     const attrs = [
       ['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country],
-      ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales], ['断货日期', row.fcStockoutDate],
+      ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales],
+      ['可售天数', (row.fcAvailableDays === '' || row.fcAvailableDays == null) ? '' : row.fcAvailableDays + ' 天'],
+      ['断货日期', row.fcStockoutDate],
       ['货品ID', row.goodsId], ['品类', row.displayName], ['大类', row.bigCategory],
       ['新品标记', row.isNewProduct], ['是否偏仓', row.isBiasWarehouse], ['采购员', row.priorityBuyer],
       ['计划负责人', row.planManager], ['供应商ID', wlSupplier], ['供应商状态', wlStatus],
