@@ -146,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v353';
+const APP_CODE_VERSION = '20261225v354';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9814,15 +9814,8 @@ const ForecastUI = {
     if (coreBtn) coreBtn.className = 'btn-sm' + (this.viewMode === 'core' ? ' btn-primary' : '');
     if (allBtn) allBtn.className = 'btn-sm' + (this.viewMode === 'all' ? ' btn-primary' : '');
 
-    if (!data.length) {
-      wrap.innerHTML = `<div class="empty-placeholder" style="padding:50px 20px;text-align:center;color:var(--text-muted)">
-        <div style="font-size:40px;margin-bottom:12px">🔮</div>
-        <div style="font-size:16px;font-weight:600;margin-bottom:6px">暂无预测数据</div>
-        <div style="font-size:13px">请在管理后台上传「预测主表」，或调整搜索/筛选条件。</div></div>`;
-      const pg = $('#forecast-pagination'); if (pg) pg.innerHTML = '';
-      return;
-    }
-
+    // v354：筛选后无数据也保留表头（列名 + 各列 ▼ 筛选按钮），只让表体显示空提示，
+    // 方便单独点某一列的 ▼ 清掉该列筛选，而不必「清除所有筛选」
     let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
     // v302：操作列冻结在最左；v318：全员只读账号不显示操作列（禁止打开可填入的预测工具）
     if (!this.isReadOnly) html += '<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:86px;z-index:13">操作</th>';
@@ -9892,6 +9885,8 @@ const ForecastUI = {
       html += '</tr>';
     });
     html += '</tbody></table></div>';
+    // 空提示放在表格外（不随横向滚动），否则 colspan 跨 48 列时文字会落在视口外看不见
+    if (!pageData.length) html += `<div class="fc-empty-bar">暂无符合条件的数据 · 可点表头 ▼ 单独清除某一列筛选</div>`;
     // v308：保留横向/纵向滚动位置（点分组 ＋/－ 展开收起时不再跳回最左，编辑/筛选重渲染也不跳）
     setTableHTML(wrap, html);
     this.applyFrozenOffsets();
