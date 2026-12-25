@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261224v335';
+const APP_CODE_VERSION = '20261225v336';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -697,7 +697,7 @@ const ROLE_BASE_TYPES = ['personnel', 'update_times', 'whitelist'];
 const ROLE_SYNC_TYPES = {
   '': ['personnel', 'nags'], // 角色选择页：只拉名单和排行榜
   // v321：预测拉取/缓存再精简——whitelist 预测端用不到，不拉
-  forecast: ['personnel', 'update_times', 'forecast', 'platform6', 'year_end_qty'],
+  forecast: ['personnel', 'update_times', 'forecast', 'platform6', 'year_end_qty', 'ops_detail'], // v336：补拉运营看板明细（最近批次上架日期用）
   operation: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel'],
   plan: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish'],
   purchase: [...ROLE_BASE_TYPES, 'sales', 'supplier', 'cancel', 'replenish', 'goods', 'usage_guide'],
@@ -1367,7 +1367,7 @@ const Sync = {
     let types = ['nags', 'personnel'];
       if (!onRoleScreen) {
       // v319：按角色只轮询本角色真正需要的表；预测角色不再每 25 秒检查 sales/supplier/cancel/ns_stock
-      if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty');
+      if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty', 'ops_detail');
       else if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales');
       else if (currentRole === 'purchase') types.push('supplier', 'replenish', 'sales');
     }
