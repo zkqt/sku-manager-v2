@@ -146,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v357';
+const APP_CODE_VERSION = '20261225v358';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9416,8 +9416,10 @@ function fcSeasonSummary(row) {
   const pairs = FUTURE_MONTHS.map((m, i) => [m, coefs[i + 1]]);
   const max = Math.max(...pairs.map(p => p[1]));
   const min = Math.min(...pairs.map(p => p[1]));
-  const hi = pairs.filter(p => p[1] === max).map(p => p[0]).join('、');
-  const lo = pairs.filter(p => p[1] === min).map(p => p[0]).join('、');
+  // v358：月份直接显示「3月」而不是「2703」
+  const mLbl = m => parseInt(String(m).slice(-2), 10) + '月';
+  const hi = pairs.filter(p => p[1] === max).map(p => mLbl(p[0])).join('、');
+  const lo = pairs.filter(p => p[1] === min).map(p => mLbl(p[0])).join('、');
   const parts = [];
   if (max > 1) parts.push('旺季 ' + hi);
   if (min < 1) parts.push('淡季 ' + lo);
