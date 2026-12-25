@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v339';
+const APP_CODE_VERSION = '20261225v340';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -5586,8 +5586,8 @@ const AdminUI = {
     const types = [
       { key: 'sales', label: '销量库存大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
       { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'delivery', label: '发货交付明细' },
-      { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
-      { key: 'replenish', label: '需补订单' },
+      // v340：只保留有上传卡片的表（去掉页面已无上传入口的 供应商库存 cancel / 需补订单 replenish）
+      { key: 'supplier', label: '供应商追踪' },
       { key: 'goods', label: '货品表' },
       { key: 'whitelist', label: '白名单' },
     ];
@@ -5612,8 +5612,8 @@ const AdminUI = {
     const types = [
       { key: 'sales', label: '销量大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
       { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'delivery', label: '发货交付' },
-      { key: 'supplier', label: '供应商追踪' }, { key: 'cancel', label: '供应商库存' },
-      { key: 'replenish', label: '需补订单' },
+      // v340：只保留有上传卡片的表（去掉 供应商库存 / 需补订单）
+      { key: 'supplier', label: '供应商追踪' },
       { key: 'goods', label: '货品表' },
       { key: 'whitelist', label: '白名单' },
     ];
@@ -9089,28 +9089,28 @@ const FORECAST_COLS_ALL = [
   { f: 'displayName', l: '品类', filter: 'multi', filterKey: 'name' },
   { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status', compact: true },
   // v302：采购员/计划负责人挪进 SKU 详情弹窗，主表删除这两列
-  { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
-  { f: 'inTransit', l: '在途(T-2)' },
-  { f: 'domesticStock', l: '国内实仓库存(T)' },
+  { f: 'overseasTotal', l: '海外仓总库存' },
+  { f: 'inTransit', l: '在途' },
+  { f: 'domesticStock', l: '国内实仓库存' },
   // v328：列名「采购订单」= 未收订单 + 待审批订单（v322 起紧跟国内实仓库存）
   { f: 'domesticOrder', l: '采购订单' },
   // v332：采购订单后依次加可售天数（海外仓 / 海外仓+在途）→ 库龄大于180库存 → 断货日期 → 最近批次上架日期
   { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true },
   { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true },
-  { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
+  { f: 'aged180Stock', l: '库龄大于180库存' },
   { f: 'fcStockoutDate', l: '断货日期' },
   { f: 'p6OnShelfDate', l: '最近批次上架日期' },
-  { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
-  { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
+  { f: 'h2612', l: '2612历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
+  { f: 'augTarget', l: MONTH_NOW + '发货目标' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
-  { f: 'waitContainer', l: MONTH_NOW + '待装柜(T-2)', group: 'ship' },
-  { f: 'loading', l: MONTH_NOW + '装柜中(T-2)', group: 'ship' },
-  { f: 'waitShip', l: MONTH_NOW + '待发货(T-2)', group: 'ship' },
-  { f: 'shipped', l: MONTH_NOW + '已发货(T-2)', group: 'ship' },
-  { f: 'deliveryQty', l: MONTH_NOW + '交付数量(T-2)', group: 'ship' },
-  { f: 'remainingDelivery', l: MONTH_NOW + '剩余交付(T-2)', group: 'ship' },
-  { f: 'logisticsPending', l: MONTH_NOW + '物流未处理(T-2)', group: 'ship' },
-  { f: 'nextMonthTarget', l: MONTH_NEXT + '发货目标(T)' },
+  { f: 'waitContainer', l: MONTH_NOW + '待装柜', group: 'ship' },
+  { f: 'loading', l: MONTH_NOW + '装柜中', group: 'ship' },
+  { f: 'waitShip', l: MONTH_NOW + '待发货', group: 'ship' },
+  { f: 'shipped', l: MONTH_NOW + '已发货', group: 'ship' },
+  { f: 'deliveryQty', l: MONTH_NOW + '交付数量', group: 'ship' },
+  { f: 'remainingDelivery', l: MONTH_NOW + '剩余交付', group: 'ship' },
+  { f: 'logisticsPending', l: MONTH_NOW + '物流未处理', group: 'ship' },
+  { f: 'nextMonthTarget', l: MONTH_NEXT + '发货目标' },
   { f: 'productionCycle', l: '生产周期' },
   { f: 'moq', l: '起订量' },
   { f: 'boxSpec', l: '箱规' },
@@ -9747,7 +9747,7 @@ const ForecastUI = {
     // v333/v334：渠道1 同 SKU 其他平台运营的在线预估（历史销量下面，放平台 / 运营 / 2701–2707 各月预估；没有就不显示）
     const othMonths = FUTURE_MONTHS.slice(0, 7);
     const othHtml = ch1Others.length
-      ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估 <span style="font-size:11px;color:var(--text-muted);font-weight:400">（不含本运营，2701–2707 各月预估）</span></h4>
+      ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估</h4>
         <table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营负责人</th>${othMonths.map(m => `<th style="text-align:right">${m}</th>`).join('')}</tr></thead><tbody>` +
         ch1Others.map(g => `<tr><td>${escapeHtml(g.platform || '-')}</td><td>${escapeHtml(g.opManager || '-')}</td>` +
           othMonths.map(m => { const v = g.vals[m]; return `<td style="text-align:right;font-variant-numeric:tabular-nums">${v == null ? '0' : (Math.round(v * 10) / 10)}</td>`; }).join('') + `</tr>`).join('') + `</tbody></table>`
@@ -9762,7 +9762,7 @@ const ForecastUI = {
       <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12 · 在线实时预估</h4>
       ${fcHistTrendSvg(row, ch1Others)}
       ${histHtml}
-      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销(T-2)×0.6+正常库存月销(T)×0.4，历史数据不占主表列宽，在此查看。</p>
+      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销×0.6+正常库存月销×0.4</p>
       ${othHtml}`;
     Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
   },
