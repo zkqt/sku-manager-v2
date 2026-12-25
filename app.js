@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v343';
+const APP_CODE_VERSION = '20261225v344';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -311,7 +311,11 @@ const Modal = {
     $('#modal-body').innerHTML = bodyHtml;
     $('#modal-overlay').style.display = 'flex';
   },
-  close() { $('#modal-overlay').style.display = 'none'; }
+  close() {
+    $('#modal-overlay').style.display = 'none';
+    // v344：弹窗关闭时清掉框选高亮与求和浮层
+    if (typeof FcRangeSum !== 'undefined') { FcRangeSum.clearSelection(); FcRangeSum.hideBar(); }
+  }
 };
 
 // ===== 批量 SKU 搜索（三端通用，弹窗粘贴多个 SKU，"或"关系精确匹配渠道 SKU）=====
@@ -8992,8 +8996,8 @@ const FcRangeSum = {
     let cell = e.target.closest('[data-fcnum]');
     if (!cell && e.target.closest('.fc-hist-grid')) cell = e.target.closest('.fc-detail-item');
     if (!cell) { this.clearSelection(); this.hideBar(); return; }
-    // 找到承载框选的容器：主表表格 or 弹窗历史网格
-    const scope = cell.closest('.forecast-table') || cell.closest('.fc-hist-grid');
+    // 找到承载框选的容器：主表表格 / 弹窗历史网格 / 弹窗其他平台预估表
+    const scope = cell.closest('.forecast-table') || cell.closest('.fc-hist-grid') || cell.closest('.fc-oth-tbl');
     if (!scope) return;
     this.container = scope;
     this.startPt = { x: e.clientX, y: e.clientY };
@@ -9949,10 +9953,12 @@ const ForecastUI = {
       ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估</h4>
         <table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营负责人</th>${othMonths.map(m => `<th style="text-align:right">${m}</th>`).join('')}</tr></thead><tbody>` +
         ch1Others.map(g => `<tr><td>${escapeHtml(g.platform || '-')}</td><td>${escapeHtml(g.opManager || '-')}</td>` +
-          othMonths.map(m => { const v = g.vals[m]; return `<td style="text-align:right;font-variant-numeric:tabular-nums">${v == null ? '0' : (Math.round(v * 10) / 10)}</td>`; }).join('') + `</tr>`).join('') +
-        // v342：底部合计行（各月按平台求和）
-        `<tr class="fc-oth-sum"><td>合计</td><td>${ch1Others.length} 个平台</td>` +
-          othMonths.map(m => { const s2 = ch1Others.reduce((acc, g) => acc + (Number(g.vals[m]) || 0), 0); return `<td style="text-align:right;font-variant-numeric:tabular-nums">${Math.round(s2 * 10) / 10}</td>`; }).join('') + `</tr>` +
+          // v344：数字格加 data-fcnum，支持像主表一样框选后右下角求和（去掉 v342 的底部合计行）
+          othMonths.map(m => {
+            const v = g.vals[m];
+            const num = v == null ? 0 : (Math.round(v * 10) / 10);
+            return `<td data-fcnum="${num}" style="text-align:right;font-variant-numeric:tabular-nums">${num}</td>`;
+          }).join('') + `</tr>`).join('') +
         `</tbody></table>`
       : '';
     const body = `

@@ -772,7 +772,8 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 
 /* ===== v333：弹窗渠道1 其他平台在线预估（表 + 灰色趋势线） ===== */
 .fc-leg-other { display: inline-block; width: 16px; height: 0; border-top: 2px dashed #94a3b8; }
-.fc-oth-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.fc-oth-tbl { width: 100%; border-collapse: collapse; font-size: 12px; user-select: none; -webkit-user-select: none; }
+.fc-oth-tbl td[data-fcnum] { cursor: cell; }
 .fc-oth-tbl th { text-align: left; padding: 6px 8px; background: var(--bg-subtle, #f1f5f9); color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border, #e2e8f0); }
 .fc-oth-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border, #eef2f7); }
 .fc-oth-tbl tr:last-child td { border-bottom: none; }
