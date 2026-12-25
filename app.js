@@ -146,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v355';
+const APP_CODE_VERSION = '20261225v356';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1943,6 +1943,8 @@ const Store = {
       if (!Array.isArray(p.admins[r])) p.admins[r] = [];
     });
     if (!Array.isArray(p.categoryManagers)) p.categoryManagers = [];
+    // v356：运营组长→组员映射 [{name, members:[]}]（仅预测工作台生效）
+    if (!Array.isArray(p.operationLeaders)) p.operationLeaders = [];
     // v318：预测看板全员只读名单（计划人员等，可看所有运营的预测但不能改/上传）
     if (!Array.isArray(p.forecastReadOnly)) p.forecastReadOnly = [];
     return p;
@@ -5922,6 +5924,7 @@ const AdminUI = {
     bindList(admins.plan, 'personnel-admin-plan', 'removeAdmin', 'plan', 'admin-tag');
     bindList(admins.operation, 'personnel-admin-operation', 'removeAdmin', 'operation', 'admin-tag');
     this.renderCategoryManagers();
+    this.renderOperationLeaders();
   },
 
   removePersonnel(role, idx) {
@@ -6077,6 +6080,63 @@ const AdminUI = {
     Store.setPersonnel(p);
     Store.addHistory({ user: '管理员', role: 'admin', action: '删除品类负责人', detail: name });
     this.renderCategoryManagers();
+  },
+
+  // ===== v356：运营组长 → 组员（仅预测工作台生效）=====
+  renderOperationLeaders() {
+    const p = Store.getPersonnel();
+    const list = p.operationLeaders || [];
+    const el = $('#personnel-oplead');
+    if (!el) return;
+    if (!list.length) { el.innerHTML = '<span style="color:var(--text-muted);font-size:12px">暂无</span>'; return; }
+    el.innerHTML = list.map(m => {
+      const members = (m.members || []).join('、');
+      return `<span class="personnel-tag admin-tag" title="组员：${escapeHtml(members)}（点击删除）" data-action="removeOperationLeader" data-name="${escapeHtml(m.name)}">
+        ${escapeHtml(m.name)} → ${escapeHtml(members)}<span style="cursor:pointer;margin-left:4px">✕</span>
+      </span>`;
+    }).join(' ');
+    if (!el._delegated) {
+      el._delegated = true;
+      el.addEventListener('click', (e) => {
+        const tag = e.target.closest('.personnel-tag[data-action="removeOperationLeader"]');
+        if (!tag) return;
+        this.removeOperationLeader(tag.dataset.name);
+      });
+    }
+  },
+
+  addOperationLeader() {
+    const name = ($('#add-oplead-name')?.value || '').trim();
+    const raw = ($('#add-oplead-members')?.value || '').trim();
+    if (!name) { showToast('请输入运营组长姓名', 'error'); return; }
+    const members = [...new Set(raw.split(/[\n,，、;；]+/).map(s => s.trim()).filter(Boolean))];
+    if (!members.length) { showToast('请输入组员姓名（多个用逗号或换行分隔）', 'error'); return; }
+    const p = Store.getPersonnel();
+    if (!Array.isArray(p.operationLeaders)) p.operationLeaders = [];
+    const existing = p.operationLeaders.find(m => normalizeText(m.name) === normalizeText(name));
+    if (existing) existing.members = members;
+    else p.operationLeaders.push({ name, members });
+    // 组长需要能登录预测工作台：自动加入预测名单（已存在则不重复）
+    if (!Array.isArray(p.forecast)) p.forecast = [];
+    if (!p.forecast.some(n => normalizeText(n) === normalizeText(name))) p.forecast.push(name);
+    // 组长不能在全员只读名单里，否则无法编辑组员 SKU
+    if (Array.isArray(p.forecastReadOnly)) {
+      p.forecastReadOnly = p.forecastReadOnly.filter(n => normalizeText(n) !== normalizeText(name));
+    }
+    Store.setPersonnel(p);
+    Store.addHistory({ user: '管理员', role: 'admin', action: '设置运营组长', detail: name + ' → ' + members.join('、') });
+    $('#add-oplead-name').value = '';
+    $('#add-oplead-members').value = '';
+    this.renderPersonnel();
+    showToast('已设置组长：' + name + '（' + members.length + ' 名组员，已同步预测登录名单）');
+  },
+
+  removeOperationLeader(name) {
+    const p = Store.getPersonnel();
+    p.operationLeaders = (p.operationLeaders || []).filter(m => normalizeText(m.name) !== normalizeText(name));
+    Store.setPersonnel(p);
+    Store.addHistory({ user: '管理员', role: 'admin', action: '取消运营组长', detail: name });
+    this.renderOperationLeaders();
   },
 
   clearAllData() {
@@ -9347,6 +9407,22 @@ function fcPredictCoef(row) {
   if (ncat) { for (const k in table) { if (normalizeText(k) === ncat) { key = k; break; } } }
   return { isCh1, group: isCh1 ? '渠道1' : '渠道234', cat, usedKey: key || '其他', fallback: !key, coefs: table[key || '其他'] || null };
 }
+// v356：SKU 弹窗「淡旺季」摘要（不显示系数）——按同一张品类系数表取未来 12 个月 2701–2712，
+// 系数最高月=旺季、最低月=淡季（并列都列出）；大类不在表内时沿用「其他」系数。
+function fcSeasonSummary(row) {
+  const info = fcPredictCoef(row);
+  const coefs = info.coefs;
+  if (!coefs) return '-';
+  const pairs = FUTURE_MONTHS.map((m, i) => [m, coefs[i + 1]]);
+  const max = Math.max(...pairs.map(p => p[1]));
+  const min = Math.min(...pairs.map(p => p[1]));
+  const hi = pairs.filter(p => p[1] === max).map(p => p[0]).join('、');
+  const lo = pairs.filter(p => p[1] === min).map(p => p[0]).join('、');
+  const parts = [];
+  if (max > 1) parts.push('旺季 ' + hi);
+  if (min < 1) parts.push('淡季 ' + lo);
+  return parts.length ? parts.join(' / ') : '平季';
+}
 // 默认预测序列：2612 = ROUND(2611历史销量 × 2612系数, 0)；之后每月 = ROUND(上月值 × 当月系数, 0)
 function fcPredictDefaults(row, coefInfo) {
   const base = parseFloat(String(row.h2611 ?? '').replace(/,/g, ''));
@@ -9645,7 +9721,11 @@ const ForecastUI = {
     // 非管理员只看自己名下的行；全员只读账号（计划三人等）看所有运营的预测
     // v321：实时判定只读身份（不依赖 init 时缓存的 isReadOnly），云端名单刚同步/旧缓存也能正确显示
     const ro = this.isReadOnly || isForecastReadOnly(this.userName);
-    if (!this.isAdmin && !ro && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
+    // v356：运营组长可见自己 + 组员的 SKU；普通运营仅自己
+    if (!this.isAdmin && !ro && this.userName) {
+      const visible = forecastVisibleOpNames(this.userName);
+      data = data.filter(r => visible.some(n => nameMatches(r.opManager, n)));
+    }
     const q = this.skuSearch.trim();
     if (q) data = data.filter(r => normalizeText(r.channelSku).includes(normalizeText(q)));
     if (this.skuBatchSet && this.skuBatchSet.size) data = data.filter(r => this.skuBatchSet.has(normalizeText(r.channelSku)));
@@ -10024,6 +10104,11 @@ const ForecastUI = {
 
   saveEdit(row, field, oldVal, newVal) {
     if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
+    // v356：组长可改自己+组员的行，普通运营与只读账号不得越权改别人的行
+    if (!this.isAdmin) {
+      const visible = forecastVisibleOpNames(this.userName);
+      if (!visible.some(n => nameMatches(row.opManager, n))) { showToast('无权修改该运营的 SKU', 'error'); this.renderTable(); return; }
+    }
     const base = Store.getData('forecast') || [];
     const k = row._key != null ? row._key : forecastKey(row);
     if (!base.some(r => forecastKey(r) === k)) { showToast('未找到原始行，保存失败', 'error'); this.renderTable(); return; }
@@ -10063,6 +10148,7 @@ const ForecastUI = {
       ['等级', row.priority], ['30D', row.sales30d], ['公司级别销量', companySales],
       ['断货日期', row.fcStockoutDate],
       ['货品ID', row.goodsId], ['品类', row.displayName], ['大类', row.bigCategory],
+      ['淡旺季', fcSeasonSummary(row)], // v356：按品类系数表取旺季/淡季月份（不显示系数）
       ['新品标记', row.isNewProduct], ['是否偏仓', row.isBiasWarehouse], ['采购员', row.priorityBuyer],
       ['计划负责人', row.planManager], ['供应商ID', wlSupplier], ['供应商状态', wlStatus],
     ];
@@ -10353,7 +10439,11 @@ ForecastUI._hmGetSourceData = function () {
   let data = buildForecastRows();
   // v321：只读全员账号（计划员）也看全部运营的筛选选项（原来误按本人 opManager 过滤 → 表头筛选项全空）
   const ro = this.isReadOnly || isForecastReadOnly(this.userName);
-  if (!this.isAdmin && !ro && this.userName) data = data.filter(r => nameMatches(r.opManager, this.userName));
+  // v356：组长筛选选项含自己 + 组员
+  if (!this.isAdmin && !ro && this.userName) {
+    const visible = forecastVisibleOpNames(this.userName);
+    data = data.filter(r => visible.some(n => nameMatches(r.opManager, n)));
+  }
   return data;
 };
 // 预测看板 srcdata 的 displayName 已在 buildForecastRows 投影好，无需 getDeliveryBasedData 兜底（mixin 内 try/catch 会回退到 data）
@@ -10405,6 +10495,19 @@ function getCategoryManager(name) {
   const p = Store.getPersonnel();
   const list = p.categoryManagers || [];
   return list.find(m => normalizeText(m.name) === normalizeText(name)) || null;
+}
+
+// v356：预测工作台的运营组长 → 组员名单（仅预测工作台生效；组长可看/改自己与组员的 SKU）
+function getOperationLeaderMembers(name) {
+  if (!name) return [];
+  const n = normalizeText(name);
+  const entry = (Store.getPersonnel().operationLeaders || []).find(m => normalizeText(m && m.name) === n);
+  return entry && Array.isArray(entry.members) ? entry.members.filter(Boolean) : [];
+}
+
+function forecastVisibleOpNames(name) {
+  if (!name) return [];
+  return [name, ...getOperationLeaderMembers(name).filter(m => normalizeText(m) !== normalizeText(name))];
 }
 
 // v318：预测看板全员只读身份（计划人员等）——可看所有运营的预测，禁止在线编辑/清空/上传
@@ -10696,7 +10799,7 @@ function applyPersonnelFromRemote(payload) {
   // 云端完全没有任何名单数据时，保留本地（避免首次使用/云端空副本清空本地名单）
   const cloudHasAny =
     arr(payload.purchase).length + arr(payload.plan).length + arr(payload.operation).length + arr(payload.forecast).length + arr(payload.forecastReadOnly).length > 0 ||
-    arr(payload.categoryManagers).length > 0 ||
+    arr(payload.categoryManagers).length > 0 || arr(payload.operationLeaders).length > 0 ||
     (payload.admins && (arr(payload.admins.purchase).length + arr(payload.admins.plan).length + arr(payload.admins.operation).length + arr(payload.admins.forecast).length) > 0);
   if (!cloudHasAny) return;
   // 云端权威：人员名单由管理员在云端维护，拉取时直接用云端覆盖本地。
@@ -10709,6 +10812,7 @@ function applyPersonnelFromRemote(payload) {
     forecast: arr(payload.forecast),
     forecastReadOnly: arr(payload.forecastReadOnly),
     categoryManagers: arr(payload.categoryManagers),
+    operationLeaders: arr(payload.operationLeaders),
     admins: {
       purchase: arr((payload.admins || {}).purchase),
       plan: arr((payload.admins || {}).plan),
