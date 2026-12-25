@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v340';
+const APP_CODE_VERSION = '20261225v341';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9089,28 +9089,28 @@ const FORECAST_COLS_ALL = [
   { f: 'displayName', l: '品类', filter: 'multi', filterKey: 'name' },
   { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status', compact: true },
   // v302：采购员/计划负责人挪进 SKU 详情弹窗，主表删除这两列
-  { f: 'overseasTotal', l: '海外仓总库存' },
-  { f: 'inTransit', l: '在途' },
-  { f: 'domesticStock', l: '国内实仓库存' },
+  { f: 'overseasTotal', l: '海外仓总库存(T-2)' },
+  { f: 'inTransit', l: '在途(T-2)' },
+  { f: 'domesticStock', l: '国内实仓库存(T)' },
   // v328：列名「采购订单」= 未收订单 + 待审批订单（v322 起紧跟国内实仓库存）
   { f: 'domesticOrder', l: '采购订单' },
   // v332：采购订单后依次加可售天数（海外仓 / 海外仓+在途）→ 库龄大于180库存 → 断货日期 → 最近批次上架日期
   { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true },
   { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true },
-  { f: 'aged180Stock', l: '库龄大于180库存' },
+  { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
   { f: 'fcStockoutDate', l: '断货日期' },
   { f: 'p6OnShelfDate', l: '最近批次上架日期' },
-  { f: 'h2612', l: '2612历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
-  { f: 'augTarget', l: MONTH_NOW + '发货目标' },
+  { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
+  { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
-  { f: 'waitContainer', l: MONTH_NOW + '待装柜', group: 'ship' },
-  { f: 'loading', l: MONTH_NOW + '装柜中', group: 'ship' },
-  { f: 'waitShip', l: MONTH_NOW + '待发货', group: 'ship' },
-  { f: 'shipped', l: MONTH_NOW + '已发货', group: 'ship' },
-  { f: 'deliveryQty', l: MONTH_NOW + '交付数量', group: 'ship' },
-  { f: 'remainingDelivery', l: MONTH_NOW + '剩余交付', group: 'ship' },
-  { f: 'logisticsPending', l: MONTH_NOW + '物流未处理', group: 'ship' },
-  { f: 'nextMonthTarget', l: MONTH_NEXT + '发货目标' },
+  { f: 'waitContainer', l: MONTH_NOW + '待装柜(T-2)', group: 'ship' },
+  { f: 'loading', l: MONTH_NOW + '装柜中(T-2)', group: 'ship' },
+  { f: 'waitShip', l: MONTH_NOW + '待发货(T-2)', group: 'ship' },
+  { f: 'shipped', l: MONTH_NOW + '已发货(T-2)', group: 'ship' },
+  { f: 'deliveryQty', l: MONTH_NOW + '交付数量(T-2)', group: 'ship' },
+  { f: 'remainingDelivery', l: MONTH_NOW + '剩余交付(T-2)', group: 'ship' },
+  { f: 'logisticsPending', l: MONTH_NOW + '物流未处理(T-2)', group: 'ship' },
+  { f: 'nextMonthTarget', l: MONTH_NEXT + '发货目标(T)' },
   { f: 'productionCycle', l: '生产周期' },
   { f: 'moq', l: '起订量' },
   { f: 'boxSpec', l: '箱规' },
