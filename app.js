@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v344';
+const APP_CODE_VERSION = '20261225v345';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -842,7 +842,26 @@ const Sync = {
     });
   },
 
-  // 带指数退避的 upsert 重试；Supabase 免费实例偶发 statement timeout，重试可显著降低失败率
+  // v345：单浏览器请求并发闸——40 人同时在线时限制每个浏览器同时打向 Supabase 的请求数，
+  // 防止「5 表 × 10 分片 = 50 并发/人」把免费实例连接池打满
+  _gateMax: 6,
+  _gateActive: 0,
+  _gateQueue: [],
+  async _gateAcquire() {
+    if (this._gateActive < this._gateMax) { this._gateActive++; return; }
+    await new Promise(resolve => this._gateQueue.push(resolve));
+  },
+  _gateRelease() {
+    const next = this._gateQueue.shift();
+    if (next) next(); // 名额直接交接给下一个等待者，_gateActive 不变
+    else this._gateActive = Math.max(0, this._gateActive - 1);
+  },
+  async _gated(fn) {
+    await this._gateAcquire();
+    try { return await fn(); } finally { this._gateRelease(); }
+  },
+
+  // 带指数退避 + 随机抖动的 upsert 重试；多人同时撞限流时错开重试，避免齐刷雪崩
   async _upsertWithRetry(table, rows, onConflict, timeoutMs, label) {
     let lastErr = null;
     for (let attempt = 0; attempt <= 2; attempt++) {
@@ -856,7 +875,7 @@ const Sync = {
         return;
       } catch (e) {
         lastErr = e;
-        if (attempt < 2) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+        if (attempt < 2) await new Promise(r => setTimeout(r, (400 + Math.random() * 600) * (attempt + 1)));
       }
     }
     throw lastErr;
@@ -1154,8 +1173,9 @@ const Sync = {
 
   // 用 in(chunk_index) 一次查询一批（比 range OFFSET 更快），多批并发，sales/delivery 可并行拉取。
   async _pullChunksBatched(type, total, onProgress) {
-    // v321：实测 8~10 并发×每批 4~5 片最优（6平台表 39 片 2.2s → 1.0s；预测 10 片 → 0.5s），一轮并发拉完
-    const CONCURRENCY = Math.min(10, Math.max(2, total));
+    // v345：单人并发 10 → 4（每批携带更多分片，往返更少），配合全局 6 并发闸与轮询合并，
+    // 40 人同时在线时峰值请求数降到原来的约 1/6，不会把 Supabase 免费实例打满
+    const CONCURRENCY = Math.min(4, Math.max(2, total));
     const BATCH = Math.min(32, Math.ceil(total / CONCURRENCY));
     const TIMEOUT = 60000; // 单批最长等待 60 秒
     const RETRIES = 2;     // 单批失败再重试 2 次
@@ -1168,7 +1188,7 @@ const Sync = {
       let lastErr = null;
       for (let attempt = 0; attempt <= RETRIES; attempt++) {
         try {
-          const res = await this._withTimeout(
+          const res = await this._gated(() => this._withTimeout(
             this.client.from('sku_sync_chunks')
               .select('chunk_index,payload')
               .eq('type', type)
@@ -1176,12 +1196,12 @@ const Sync = {
               .order('chunk_index', { ascending: true }),
             TIMEOUT,
             label + (attempt > 0 ? '（重试' + attempt + '）' : '')
-          );
+          ));
           if (res.error) throw res.error;
           return res.data || [];
         } catch (e) {
           lastErr = e;
-          if (attempt < RETRIES) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+          if (attempt < RETRIES) await new Promise(r => setTimeout(r, (400 + Math.random() * 800) * (attempt + 1)));
         }
       }
       throw lastErr;
@@ -1301,7 +1321,7 @@ const Sync = {
       //    失败时记录日志但继续拉取其他类型，避免某一类型异常导致整体失败
       const SMALL_TYPES = ['personnel', 'update_times', 'nags', 'purchase_pwd', 'year_end_qty', 'cancel', 'replenish'];
       todo.sort((a, b) => (SMALL_TYPES.includes(a.type) ? 0 : 1) - (SMALL_TYPES.includes(b.type) ? 0 : 1));
-      const WAVE = 5;
+      const WAVE = 2; // v345：配合单浏览器 6 并发闸，避免多人同时首登互相抢连接
       let completed = 0;
       const results = [];
       for (let i = 0; i < todo.length; i += WAVE) {
@@ -1434,10 +1454,10 @@ const Sync = {
     let lastErr = null;
     for (let attempt = 0; attempt <= 2; attempt++) {
       try {
-        const { data, error } = await this._withTimeout(
+        const { data, error } = await this._gated(() => this._withTimeout(
           this.client.from('sku_sync').select('type,payload').eq('type', type).maybeSingle(),
           30000, '拉取 ' + type
-        );
+        ));
         if (error) throw error;
         if (!data) return null;
         let payload = data.payload;
@@ -1447,7 +1467,7 @@ const Sync = {
         return payload;
       } catch (e) {
         lastErr = e;
-        if (attempt < 2) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
+        if (attempt < 2) await new Promise(r => setTimeout(r, (400 + Math.random() * 600) * (attempt + 1)));
       }
     }
     throw lastErr || new Error('拉取 ' + type + ' 失败');
@@ -1479,11 +1499,13 @@ const Sync = {
   async _autoRefreshTick() {
     if (!this.enabled || !this.client) return;
     if (this._syncing) return;                 // 手动同步进行中，跳过，避免并发写 chunks
+    this._lastTickAt = Date.now();
+    if (typeof document !== 'undefined' && document.hidden) return; // v345：后台标签页不轮询
     const onRoleScreen = (typeof currentRole === 'undefined' || !currentRole);
     // 已登录的工作台：交期是全角色热点；运营/计划额外看供应商；采购额外看供应商+补货；都关注催更榜
     // 未登录的角色选择页：也拉人员名单，保证数据库修改后刷新角色页能看到新名字
     let types = ['nags', 'personnel'];
-      if (!onRoleScreen) {
+    if (!onRoleScreen) {
       // v319：按角色只轮询本角色真正需要的表；预测角色不再每 25 秒检查 sales/supplier/cancel/ns_stock
       if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty', 'ops_detail');
       else if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales');
@@ -1491,17 +1513,39 @@ const Sync = {
     }
     const roleTypes = roleSyncTypes(currentRole);
     types = types.filter(t => roleTypes.includes(t));
+    // v345：一次清单查询拿到所有表的 updated_at + fcedit_* 签名，
+    // 取代原来「每个表一次 maybeSingle + 在线修改一次全表 select」共 7 次顺序请求（40 人时省 86% 请求）
+    const BIG_TYPES = ['forecast', 'platform6', 'ops_detail', 'sales', 'supplier', 'delivery', 'year_end_qty'];
+    let rows;
+    try {
+      const res = await this._withTimeout(
+        this.client.from('sku_sync').select('type,updated_at'),
+        10000, '检查云端更新'
+      );
+      if (res.error) return;
+      rows = res.data || [];
+    } catch (e) {
+      debugLog('[Sync] 检查云端更新失败: ' + (e && e.message || e));
+      return;
+    }
+    const tsMap = {};
+    let metaSig = '';
+    rows.forEach(r => {
+      if (!r.type) return;
+      tsMap[r.type] = r.updated_at;
+      if (r.type.indexOf(FCEDIT_TYPE_PREFIX) === 0 && r.type !== FCEDIT_META_TYPE) {
+        metaSig += (metaSig ? ',' : '') + r.type + '@' + r.updated_at;
+      }
+    });
+    metaSig = metaSig.split(',').filter(Boolean).sort().join(',');
     try {
       let changed = false;
       const pullTimes = this._getPullTimes();
+      // 先小表后大表，避免大表下载阻塞 personnel/nags 等轻量更新
+      types.sort((a, b) => (BIG_TYPES.includes(a) ? 1 : 0) - (BIG_TYPES.includes(b) ? 1 : 0));
       for (const t of types) {
         if (!this.shouldSync(t)) continue;
-        const { data, error } = await this._withTimeout(
-          this.client.from('sku_sync').select('updated_at').eq('type', t).maybeSingle(),
-          8000, '检查 ' + t + ' 更新'
-        );
-        if (error) continue;
-        const ts = data && data.updated_at;
+        const ts = tsMap[t];
         // v321：已拉取到云端同一版本且本地有数据时不再重复下载——
         // 原实现 _lastUpdated 每次刷新页面都从空开始，登录 25 秒后必然把 30MB 预测/6平台表重下一遍
         const knownTs = this._lastUpdated[t] || pullTimes[t];
@@ -1522,10 +1566,11 @@ const Sync = {
         this._markPulled(t, ts);   // 持久化，手动“云端刷新”时可复用、不再重复下载
         changed = true;
       }
-      // v342：预测看板还要看「别人的在线修改」有没有变（fcedit_*，通常几行小数据）
-      if (!onRoleScreen && currentRole === 'forecast') {
-        try { if (await this._fceditsChanged()) changed = true; } catch (e) {}
+      // v342/v345：预测看板还要看「别人的在线修改」有没有变（fcedit_*，通常几行小数据）
+      if (!onRoleScreen && currentRole === 'forecast' && metaSig !== this._fceditsSig) {
+        try { if (await this.pullForecastEdits()) changed = true; } catch (e) {}
       }
+      this._fceditsSig = metaSig;
       if (changed) {
         if (onRoleScreen) {
           renderLeaderboard('all');  // 角色选择页：刷新排行榜
@@ -1546,8 +1591,21 @@ const Sync = {
 
   startAutoRefresh(intervalMs) {
     if (this._autoTimer) clearInterval(this._autoTimer);
-    // 默认 60 秒：白名单/取消订单/货品表等不在这里轮询，只有 sales/delivery/supplier/replenish 等热点表才轮询
-    this._autoTimer = setInterval(() => this._autoRefreshTick(), intervalMs || 60000);
+    const iv = intervalMs || 60000;
+    // v345：随机错峰启动，避免 40 人同时登录后在 25s 整点齐刷云端；后台标签页不轮询，切回前台立即补查
+    const firstDelay = Math.round(Math.random() * iv);
+    this._autoTimer = setTimeout(() => {
+      this._autoRefreshTick();
+      this._autoTimer = setInterval(() => this._autoRefreshTick(), iv);
+    }, firstDelay);
+    if (!this._visBound && typeof document !== 'undefined') {
+      this._visBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && typeof Sync !== 'undefined' && Sync.enabled) {
+          if (Date.now() - (Sync._lastTickAt || 0) > 5000) Sync._autoRefreshTick();
+        }
+      });
+    }
   },
 
   // 拉取云端并刷新当前界面
@@ -1691,6 +1749,7 @@ const BigCache = {
 // ===== 数据存储（带LZ压缩+内存缓存，解决大文件超localStorage限制并减少重复解压） =====
 const Store = {
   _mergeVersion: 0,   // 任一合并源数据变化时自增，供 Merger.getMergedData 缓存失效判定
+  _fcVersion: 0,      // v345：预测看板依赖表/在线修改变化时自增，供 buildForecastRows 缓存失效判定
   _memCache: new Map(), // 解析后内存缓存：同一 key 避免每次从 localStorage 重复解压/解析
   _key(k) { return 'skuv2_' + k; },
   // v321：启动时把 IndexedDB 里的大表回填进内存缓存（并清掉 localStorage 里遗留的大表旧缓存释放配额）
@@ -1749,6 +1808,9 @@ const Store = {
     // 供应商/交付明细/国内即时库存变化时才自增“采购富数据版本”，供 PurchaseUI 缓存失效（避免无关数据变更也重算）
     if (k === 'data_supplier' || k === 'data_delivery') {
       this._purchaseVersion = (this._purchaseVersion || 0) + 1;
+    }
+    if (['data_forecast', 'data_platform6', 'data_ops_detail', 'data_year_end_qty', 'data_fcedits', 'update_times'].includes(k)) {
+      this._fcVersion = (this._fcVersion || 0) + 1;
     }
     // v321：预测主表/6平台表走 IndexedDB（不压缩、不占 localStorage、不卡主线程），内存立即可用
     const dataType = k.indexOf('data_') === 0 ? k.slice(5) : '';
@@ -3599,7 +3661,12 @@ function fcBuildEditsIndex() {
   });
   return idx;
 }
+let _fcRowsCache = null;
 function buildForecastRows() {
+  // v345：14629 行 × 48 列的完整重建只需在依赖数据真正变化时做一次，
+  // 翻页/筛选/弹窗/自动刷新时的重复调用直接命中缓存（40 人同时在线显著降低前端 CPU）
+  const ver = Store._fcVersion || 0;
+  if (_fcRowsCache && _fcRowsCache.ver === ver) return _fcRowsCache.rows;
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
   const p6Map = new Map(), p6Map6 = new Map(), p6Map4 = new Map();
@@ -3701,6 +3768,7 @@ function buildForecastRows() {
       out[idx].fcFormulaNote = note;
     });
   });
+  _fcRowsCache = { ver, rows: out };
   return out;
 }
 
@@ -10516,7 +10584,8 @@ function maybeAutoPull() {
   });
   if (criticalMissing) {
     debugLog('[Sync] 检测到本机缺失云端数据，后台自动全量补齐');
-    Sync.pullAllWithGlobalProgress({ silent: true });
+    // v345：首次登录随机错峰 0~3s，避免 40 台新机同一秒同时下载 34MB 大表
+    setTimeout(() => Sync.pullAllWithGlobalProgress({ silent: true }), Math.round(Math.random() * 3000));
   }
 }
 
