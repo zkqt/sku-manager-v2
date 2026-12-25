@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v336';
+const APP_CODE_VERSION = '20261225v337';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9550,7 +9550,7 @@ const ForecastUI = {
         if (isFrozen(c)) st.push(`min-width:${c.edit ? 74 : 90}px`, 'z-index:8');
         const tdAttr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''}${st.length ? ` style="${st.join(';')}"` : ''}${isNumCell ? ` data-fcnum="${escapeHtml(String(rawVal))}"` : ''}`;
         if (c.click === 'sku') {
-          // v333：标签与 SKU 同一 flex 行（标签在左、SKU 在右），放不下时 SKU 整段换行而不被截断
+          // v337：标签小字竖排叠放在 SKU 上方，SKU 单独一行（列宽不变）
           const tagList = [];
           if (fcNegativeProfit(row)) tagList.push('<span class="fc-tag fc-tag-profit">负利润</span>');
           if (fcHighAfterSales(row)) tagList.push('<span class="fc-tag fc-tag-after">高售后</span>');
