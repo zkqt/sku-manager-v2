@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v341';
+const APP_CODE_VERSION = '20261225v342';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -966,6 +966,114 @@ const Sync = {
     });
   },
 
+  // ===== v342：预测在线修改（每人一行 fcedit_*）读写 =====
+  _fceditsSig: '',
+  _fceditTs: null,
+  // 只推「我的」那一行：两个运营同时保存写的是不同行，互不覆盖
+  async pushForecastEdits(user, editsMap) {
+    if (!this.enabled || !this.client) return false;
+    const entries = Object.keys(editsMap || {}).map(k => [k, editsMap[k]]);
+    return this.push(fcEditType(user), entries);
+  },
+  // 拉全部人的在线修改：只重下 updated_at 变了的那些人
+  async pullForecastEdits() {
+    if (!this.enabled || !this.client) return null;
+    const { data, error } = await this._withTimeout(
+      this.client.from('sku_sync').select('type,updated_at'), 12000, '拉取在线修改清单');
+    if (error) throw error;
+    const rows = (data || []).filter(r => r.type && r.type.indexOf(FCEDIT_TYPE_PREFIX) === 0 && r.type !== FCEDIT_META_TYPE);
+    this._fceditsSig = rows.map(r => r.type + '@' + r.updated_at).sort().join(',');
+    const cached = Store._get('data_fcedits');
+    const edits = (cached && typeof cached === 'object' && !Array.isArray(cached)) ? cached : {};
+    const prevTs = this._fceditTs || {};
+    const nextTs = {};
+    for (const r of rows) {
+      nextTs[r.type] = r.updated_at;
+      const u = fcEditDecodeType(r.type);
+      if (!u) continue;
+      if (prevTs[r.type] !== undefined && prevTs[r.type] === r.updated_at && edits[u]) continue; // 这个人没改过，用本地缓存
+      let payload = null;
+      try { payload = await this._pullType(r.type); } catch (e) { debugLog('[Sync] 拉取在线修改失败 ' + r.type + ': ' + (e && e.message)); continue; }
+      const map = {};
+      if (Array.isArray(payload)) payload.forEach(ent => { if (Array.isArray(ent) && ent[0]) map[ent[0]] = ent[1] || {}; });
+      else if (payload && typeof payload === 'object' && payload.e) Object.assign(map, payload.e);
+      edits[u] = map;
+    }
+    // 云端已删掉的人（管理员清空/重传后）本地也删掉
+    const live = new Set(rows.map(r => fcEditDecodeType(r.type)).filter(Boolean));
+    Object.keys(edits).forEach(u => { if (!live.has(u)) delete edits[u]; });
+    this._fceditTs = nextTs;
+    Store._set('data_fcedits', edits);
+    return edits;
+  },
+  // 自动刷新用：云端在线修改有没有变（只看 updated_at，很小）
+  async _fceditsChanged() {
+    if (!this.enabled || !this.client) return false;
+    try {
+      const { data, error } = await this._withTimeout(
+        this.client.from('sku_sync').select('type,updated_at'), 8000, '检查在线修改');
+      if (error) return false;
+      const sig = (data || []).filter(r => r.type && r.type.indexOf(FCEDIT_TYPE_PREFIX) === 0 && r.type !== FCEDIT_META_TYPE)
+        .map(r => r.type + '@' + r.updated_at).sort().join(',');
+      if (sig === this._fceditsSig) return false;
+      await this.pullForecastEdits();
+      return true;
+    } catch (e) { return false; }
+  },
+  // 管理员重传/清空预测主表时：删掉云端所有人的在线修改行
+  async clearForecastEdits() {
+    if (!this.enabled || !this.client) return;
+    try {
+      const { data } = await this._withTimeout(this.client.from('sku_sync').select('type'), 10000, '读取在线修改清单');
+      const types = (data || []).map(r => r.type).filter(t => t && t.indexOf(FCEDIT_TYPE_PREFIX) === 0 && t !== FCEDIT_META_TYPE);
+      for (const t of types) {
+        try { await this._withTimeout(this.client.from('sku_sync').delete().eq('type', t), 10000, '删除在线修改'); } catch (e) {}
+        try { await this._withTimeout(this.client.from('sku_sync_chunks').delete().eq('type', t), 10000, '删除在线修改分片'); } catch (e) {}
+      }
+    } catch (e) { console.warn('[Sync] 清空在线修改失败（忽略）', e); }
+    Store._set('data_fcedits', {});
+    this._fceditsSig = '';
+    this._fceditTs = null;
+  },
+  // 旧版把在线修改直接写在预测主表行的 _edited 里（所有人混在一个对象，谁后推谁覆盖）。
+  // 这里一次性迁移：按该行运营负责人归到各人 fcedit_* 行，然后写 fcedit_meta 标记不再重复迁移。
+  async migrateLegacyForecastEdits() {
+    if (!this.enabled || !this.client) return false;
+    try {
+      const { data: meta } = await this._withTimeout(
+        this.client.from('sku_sync').select('type').eq('type', FCEDIT_META_TYPE).maybeSingle(), 8000, '检查在线修改迁移标记');
+      if (meta) return false;
+      const base = Store.getData('forecast') || [];
+      const legacyRows = base.filter(r => r._edited && typeof r._edited === 'object' && Object.keys(r._edited).length);
+      let allEdits = null;
+      try { allEdits = await this.pullForecastEdits(); } catch (e) { allEdits = null; }
+      if (!allEdits || typeof allEdits !== 'object' || Array.isArray(allEdits)) allEdits = {};
+      if (legacyRows.length) {
+        const touched = new Set();
+        legacyRows.forEach(r => {
+          const k = forecastKey(r);
+          if (!k) return;
+          const u = fcValidOpName(r.opManager) ? String(r.opManager).trim() : '__legacy__';
+          if (!allEdits[u] || typeof allEdits[u] !== 'object') allEdits[u] = {};
+          allEdits[u][k] = Object.assign({}, allEdits[u][k] || {}, r._edited);
+          touched.add(u);
+        });
+        let failed = 0;
+        for (const u of touched) {
+          try { await this.pushForecastEdits(u, allEdits[u]); } catch (e) { failed++; console.warn('[Sync] 迁移在线修改失败 ' + u, e); }
+        }
+        // 有人没推成功就先不写迁移标记：主表里的旧 _edited 还在，下次打开会重试（重复合并同值幂等）
+        if (failed) return false;
+        Store._set('data_fcedits', allEdits);
+      }
+      await this._upsertWithRetry('sku_sync', { type: FCEDIT_META_TYPE, payload: { at: Date.now() }, updated_at: new Date().toISOString() }, 'type', 8000, '写入在线修改迁移标记');
+      return legacyRows.length > 0;
+    } catch (e) {
+      console.warn('[Sync] 在线修改迁移失败（忽略）', e);
+      return false;
+    }
+  },
+
   async _pushInternal(type, data) {
     if (!this.enabled || !this.client) return false;
     try {
@@ -1220,6 +1328,10 @@ const Sync = {
         return false;
       }
 
+      // v342：预测角色/管理员顺带拉各人的在线修改（fcedit_*，很小的几行）
+      if (roleTypes.includes('forecast') || options.all) {
+        try { await this.pullForecastEdits(); } catch (e) { debugLog('[Sync] 拉取在线修改失败（忽略）: ' + (e && e.message)); }
+      }
       debugLog('[Sync] pull 成功，' + rows.length + ' 条清单，实际拉取 ' + results.filter(Boolean).length + ' 个类型');
       return true;
     } catch (e) {
@@ -1403,6 +1515,10 @@ const Sync = {
         this._lastUpdated[t] = ts;
         this._markPulled(t, ts);   // 持久化，手动“云端刷新”时可复用、不再重复下载
         changed = true;
+      }
+      // v342：预测看板还要看「别人的在线修改」有没有变（fcedit_*，通常几行小数据）
+      if (!onRoleScreen && currentRole === 'forecast') {
+        try { if (await this._fceditsChanged()) changed = true; } catch (e) {}
       }
       if (changed) {
         if (onRoleScreen) {
@@ -3446,6 +3562,37 @@ function fcFiveKey(r) {
   if (!k4) return '';
   return k4 + '|' + normalizeText(String(r.isFba == null ? '' : r.isFba));
 }
+// ===== v342：运营在线修改按人分表存云端 =====
+// 每人独立一行 sku_sync(type='fcedit_<urlencode(姓名)>')，payload = [[行key, {字段:值}], ...]（数组自动分片）。
+// 保存时只写自己那一行 → 两个人同时改同时保存也不会互相覆盖（不再整表重推预测主表）。
+// 修改保存：Store 本地缓存 data_fcedits = { 姓名: { 行key: {字段:值} } }。
+const FCEDIT_TYPE_PREFIX = 'fcedit_';
+const FCEDIT_META_TYPE = 'fcedit_meta'; // 迁移标记行（旧版 _edited 已迁完）
+function fcEditType(user) { return FCEDIT_TYPE_PREFIX + encodeURIComponent(String(user == null ? '' : user)); }
+function fcEditDecodeType(type) {
+  try { return decodeURIComponent(String(type || '').slice(FCEDIT_TYPE_PREFIX.length)); } catch (e) { return ''; }
+}
+function fcGetAllEdits() {
+  const m = Store._get('data_fcedits');
+  return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
+}
+// 全部人的在线修改按「行 key」合并成一个索引：{ 行key: {字段:值} }
+function fcBuildEditsIndex() {
+  const idx = new Map();
+  const all = fcGetAllEdits();
+  Object.keys(all).forEach(u => {
+    const m = all[u];
+    if (!m || typeof m !== 'object') return;
+    Object.keys(m).forEach(k => {
+      const src = m[k];
+      if (!src || typeof src !== 'object') return;
+      let dst = idx.get(k);
+      if (!dst) { dst = {}; idx.set(k, dst); }
+      Object.assign(dst, src);
+    });
+  });
+  return idx;
+}
 function buildForecastRows() {
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
@@ -3479,6 +3626,8 @@ function buildForecastRows() {
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
   const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
   const out = [];
+  // v342：在线修改索引（每人一份 fcedit_*，按 key 合并）
+  const editsIdx = fcBuildEditsIndex();
   // v329：渠道1 同 SKU 跨全平台分组（年底备货量是渠道1全部平台的总备货量）
   const ch1Groups = new Map();
   main.forEach(r => {
@@ -3493,10 +3642,11 @@ function buildForecastRows() {
     [...PLATFORM6_FIELDS, ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m)].forEach(f => {
       if ((merged[f] === '' || merged[f] == null) && p[f] !== '' && p[f] != null) merged[f] = p[f];
     });
-    // 运营在线编辑值投影到展示字段（最高优先级）
-    if (r._edited && typeof r._edited === 'object') {
-      Object.keys(r._edited).forEach(f => { merged[f] = r._edited[f]; });
-    }
+    // v342：运营在线编辑值投影到展示字段（最高优先级）——来自各人 fcedit_* 合并后的索引；
+    // 旧版直接写在主表行上的 _edited 已一次性迁走，这里不再读取
+    const ed = editsIdx.get(k);
+    if (ed) { Object.keys(ed).forEach(f => { merged[f] = ed[f]; }); merged._edited = Object.assign({}, ed); }
+    else delete merged._edited;
     merged._key = k;
     // v310/v311：剩余年底备货量 / 断货日期 / 公式建议 / 公式备注（实时按当前 6平台表上传日期 + 运营在线预估值计算）
     const yeQty = fcMatchYearEndQty(r, yeIdx);
@@ -5247,6 +5397,10 @@ const AdminUI = {
         }
         const agg = fileType === 'forecast' ? aggregateForecastRows(result.data) : result.data;
         debugLog('[handleUpload] ' + fileType + ' 整表覆盖：' + result.data.length + ' 行 → 聚合后 ' + agg.length + ' 行');
+        // v342：重传预测主表=覆盖运营在线修改 → 一并清空云端各人的在线修改表（fcedit_*）
+        if (fileType === 'forecast' && typeof Sync !== 'undefined' && Sync.enabled) {
+          syncPromises.push(Sync.clearForecastEdits().catch(e => console.warn('[handleUpload] 清空在线修改失败', e)));
+        }
         syncPromises.push(Store.setData(fileType, agg));
       } else if (overwrite && fileType !== 'supplier') {
         syncPromises.push(Store.setData(fileType, result.data));
@@ -5453,6 +5607,7 @@ const AdminUI = {
     if (all.length === 0) { showToast('当前没有' + label + '数据', 'error'); return; }
     if (!confirm(`⚠️ 确定清空云端「${label}」？\n\n将删除全部 ${all.length} 条数据并同步到云端，不可恢复；清空后需重新上传文件。`)) return;
     const count = all.length;
+    if (type === 'forecast' && typeof Sync !== 'undefined' && Sync.enabled) { try { Sync.clearForecastEdits(); } catch (e) {} }
     Store.setData(type, []).then(() => {
       // 清空后不再显示旧上传时间（与“未上传”一致）
       try {
@@ -9297,7 +9452,16 @@ const ForecastUI = {
     this.renderLastUpdate();
     // v302：窗口尺寸变化时重算冻结列偏移
     if (!this._onResize) { this._onResize = () => { if (this.userName) this.applyFrozenOffsets(); }; window.addEventListener('resize', this._onResize); }
-    requestAnimationFrame(() => this.renderTable());
+    // v342：旧版在线修改（主表行里的 _edited）先一次性迁成各人 fcedit_*，迁完再首帧渲染，避免闪一下旧值
+    const doRender = () => requestAnimationFrame(() => this.renderTable());
+    try {
+      if (typeof Sync !== 'undefined' && Sync.enabled) {
+        Sync.migrateLegacyForecastEdits().then(() => doRender()).catch(() => doRender());
+        setTimeout(doRender, 4000); // 兜底：迁移慢/异常也不卡首屏
+        return;
+      }
+    } catch (e) {}
+    doRender();
   },
 
   // v318：全员只读身份的 UI 状态（隐藏清空发货总量按钮、显示只读徽章）
@@ -9626,21 +9790,18 @@ const ForecastUI = {
   // v309：一键清空「发货总量」——给有值的行写 _edited.shipTotal=''（覆盖底表值，页面显示 —），整表推云端保存
   clearShipTotal() {
     if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
-    const all = Store.getData('forecast') || [];
-    if (!all.length) { showToast('暂无预测数据', 'error'); return; }
-    const curVal = (r) => {
-      if (r._edited && typeof r._edited === 'object' && Object.prototype.hasOwnProperty.call(r._edited, 'shipTotal')) return r._edited.shipTotal;
-      return r.shipTotal;
-    };
-    const hasValRows = all.filter(r => String(curVal(r) ?? '').trim() !== '');
+    const rows = buildForecastRows();
+    if (!rows.length) { showToast('暂无预测数据', 'error'); return; }
+    const hasValRows = rows.filter(r => String(r.shipTotal ?? '').trim() !== '');
     if (!hasValRows.length) { showToast('发货总量当前已为空，无需清空', 'info'); return; }
-    if (typeof confirm === 'function' && !confirm(`确认一键清空全部行的「发货总量」？\n当前共 ${all.length} 行，其中 ${hasValRows.length} 行有值，清空后该列全部显示「—」。\n会写入在线修改并同步云端，不可撤销；管理员重新上传预测主表可还原。`)) return;
+    if (typeof confirm === 'function' && !confirm(`确认一键清空全部行的「发货总量」？\n当前共 ${rows.length} 行，其中 ${hasValRows.length} 行有值，清空后该列全部显示「—」。\n会写入在线修改并同步云端，不可撤销；管理员重新上传预测主表可还原。`)) return;
+    const mine = this._myEditMap(true);
     hasValRows.forEach(r => {
-      if (!r._edited || typeof r._edited !== 'object') r._edited = {};
-      r._edited.shipTotal = '';
+      if (!r._key) return;
+      this._ensureMyRowEdit(mine, r._key).shipTotal = '';
     });
-    Store.setData('forecast', all);
-    Store.addHistory({ user: this.userName, role: 'forecast', action: '清空发货总量', detail: `清空 ${hasValRows.length} 行（共 ${all.length} 行）` });
+    this._persistMyEdits();
+    Store.addHistory({ user: this.userName, role: 'forecast', action: '清空发货总量', detail: `清空 ${hasValRows.length} 行（共 ${rows.length} 行）` });
     showToast(`🧹 已清空发货总量 ${hasValRows.length} 行并同步云端`, 'success');
     this.refresh();
   },
@@ -9689,15 +9850,40 @@ const ForecastUI = {
     });
   },
 
+  // ===== v342：在线修改按人分开保存（只写/只推自己的 fcedit_<我> 行）=====
+  // 以前是「谁改一格就把整张预测主表推上云」，两个人同时保存会互相覆盖；现在各写各的，互不影响。
+  _myEditMap(create) {
+    const all = fcGetAllEdits();
+    const u = this.userName || '';
+    if (!all[u] || typeof all[u] !== 'object' || Array.isArray(all[u])) { if (!create) return {}; all[u] = {}; }
+    return all[u];
+  },
+  _ensureMyRowEdit(mine, k) {
+    if (!mine[k] || typeof mine[k] !== 'object') mine[k] = {};
+    return mine[k];
+  },
+  _persistMyEdits() {
+    const all = fcGetAllEdits();
+    const me = all[this.userName || ''] || {};
+    Store._set('data_fcedits', all);
+    try {
+      if (typeof Sync !== 'undefined' && Sync.enabled) {
+        Sync.pushForecastEdits(this.userName || '', me).catch(e => {
+          console.warn('[forecast] 在线修改推送失败', e);
+          showToast('云端同步失败：' + ((e && e.message) || e), 'error');
+        });
+      }
+    } catch (e) { console.warn('[forecast] 在线修改推送异常', e); }
+  },
+
   saveEdit(row, field, oldVal, newVal) {
     if (this.isReadOnly) { showToast('只读账号不能修改预测数据', 'error'); return; }
-    const all = Store.getData('forecast') || [];
+    const base = Store.getData('forecast') || [];
     const k = row._key != null ? row._key : forecastKey(row);
-    const idx = all.findIndex(r => forecastKey(r) === k);
-    if (idx === -1) { showToast('未找到原始行，保存失败', 'error'); this.renderTable(); return; }
-    if (!all[idx]._edited || typeof all[idx]._edited !== 'object') all[idx]._edited = {};
-    all[idx]._edited[field] = newVal;
-    Store.setData('forecast', all); // 自动推云端
+    if (!base.some(r => forecastKey(r) === k)) { showToast('未找到原始行，保存失败', 'error'); this.renderTable(); return; }
+    const mine = this._myEditMap(true);
+    this._ensureMyRowEdit(mine, k)[field] = newVal;
+    this._persistMyEdits(); // v342：只推我自己那一行在线修改
     if (String(oldVal) !== String(newVal)) {
       Store.addHistory({ user: this.userName, role: 'forecast', action: '编辑预测', detail: `${row.channelSku}/${field}: "${oldVal}"→"${newVal}"` });
     }
@@ -9750,7 +9936,11 @@ const ForecastUI = {
       ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估</h4>
         <table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营负责人</th>${othMonths.map(m => `<th style="text-align:right">${m}</th>`).join('')}</tr></thead><tbody>` +
         ch1Others.map(g => `<tr><td>${escapeHtml(g.platform || '-')}</td><td>${escapeHtml(g.opManager || '-')}</td>` +
-          othMonths.map(m => { const v = g.vals[m]; return `<td style="text-align:right;font-variant-numeric:tabular-nums">${v == null ? '0' : (Math.round(v * 10) / 10)}</td>`; }).join('') + `</tr>`).join('') + `</tbody></table>`
+          othMonths.map(m => { const v = g.vals[m]; return `<td style="text-align:right;font-variant-numeric:tabular-nums">${v == null ? '0' : (Math.round(v * 10) / 10)}</td>`; }).join('') + `</tr>`).join('') +
+        // v342：底部合计行（各月按平台求和）
+        `<tr class="fc-oth-sum"><td>合计</td><td>${ch1Others.length} 个平台</td>` +
+          othMonths.map(m => { const s2 = ch1Others.reduce((acc, g) => acc + (Number(g.vals[m]) || 0), 0); return `<td style="text-align:right;font-variant-numeric:tabular-nums">${Math.round(s2 * 10) / 10}</td>`; }).join('') + `</tr>` +
+        `</tbody></table>`
       : '';
     const body = `
       <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
@@ -9840,9 +10030,9 @@ const ForecastUI = {
     if (!s) return;
     const all = Store.getData('forecast') || [];
     const k = s.row._key != null ? s.row._key : forecastKey(s.row);
-    const idx = all.findIndex(r => forecastKey(r) === k);
-    if (idx === -1) { showToast('未找到原始行，恢复失败', 'error'); return; }
-    const ed = all[idx]._edited;
+    if (!all.some(r => forecastKey(r) === k)) { showToast('未找到原始行，恢复失败', 'error'); return; }
+    const mine = this._myEditMap(false);
+    const ed = mine[k];
     const prev = {};
     let changed = 0;
     if (ed && typeof ed === 'object') {
@@ -9850,14 +10040,14 @@ const ForecastUI = {
         const f = 'p' + m;
         if (Object.prototype.hasOwnProperty.call(ed, f)) { prev[f] = ed[f]; delete ed[f]; changed++; }
       });
-      if (!Object.keys(ed).length) delete all[idx]._edited;
+      if (!Object.keys(ed).length) delete mine[k];
     }
     if (!changed) { showToast('在线表 2701–2712 已是管理员上传值', 'info'); return; }
     // 留一份恢复前快照，使「↩ 撤回在线表修改」也能撤回这次恢复
     if (!(this._predictUndo && this._predictUndo.key === k)) {
       this._predictUndo = { key: k, sku: s.row.channelSku || '', prev, at: Date.now() };
     }
-    Store.setData('forecast', all);
+    this._persistMyEdits();
     Store.addHistory({ user: this.userName, role: 'forecast', action: '恢复上传值', detail: `${s.row.channelSku || ''}: 在线表 2701–2712 恢复为管理员上传值（${changed} 个月）` });
     showToast(`✓ 在线表 2701–2712 已恢复为管理员上传值（${changed} 个月），预测工具推算值不变`, 'success');
     this.refresh();
@@ -9871,9 +10061,7 @@ const ForecastUI = {
     if (!s) return;
     const all = Store.getData('forecast') || [];
     const k = s.row._key != null ? s.row._key : forecastKey(s.row);
-    const idx = all.findIndex(r => forecastKey(r) === k);
-    if (idx === -1) { showToast('未找到原始行，保存失败', 'error'); return; }
-    if (!all[idx]._edited || typeof all[idx]._edited !== 'object') all[idx]._edited = {};
+    if (!all.some(r => forecastKey(r) === k)) { showToast('未找到原始行，保存失败', 'error'); return; }
     // 先筛出要写入的月份，没有可填值就直接报错（不写云端、也不记撤回快照）
     const entries = [];
     FUTURE_MONTHS.forEach((m, i) => {
@@ -9881,20 +10069,21 @@ const ForecastUI = {
       if (v !== '') entries.push(['p' + m, v]);
     });
     if (!entries.length) { showToast('没有可填入的数值', 'error'); return; }
-    // 记录「填入前」本行 2701–2712 在 _edited 里的原值（原本没改过的字段也记下"不存在"），撤回时原样还原；
+    const mine = this._myEditMap(true);
+    const ed = this._ensureMyRowEdit(mine, k);
+    // 记录「填入前」本行 2701–2712 在（我的）在线修改里的原值（原本没改过的字段也记下"不存在"），撤回时原样还原；
     // 连续多次填入仍只保留最早那次快照，撤回一次即可回到最初状态
     if (!(this._predictUndo && this._predictUndo.key === k)) {
       const prev = {};
       FUTURE_MONTHS.forEach(m => {
         const f = 'p' + m;
-        if (Object.prototype.hasOwnProperty.call(all[idx]._edited, f)) prev[f] = all[idx]._edited[f];
+        if (Object.prototype.hasOwnProperty.call(ed, f)) prev[f] = ed[f];
       });
       this._predictUndo = { key: k, sku: s.row.channelSku || '', prev, at: Date.now() };
     }
-    entries.forEach(([f, v]) => { all[idx]._edited[f] = v; });
+    entries.forEach(([f, v]) => { ed[f] = v; });
     const filled = entries.length;
-    Store.setData('forecast', all);
-    Store.addHistory({ user: this.userName, role: 'forecast', action: '预测填入', detail: `${s.row.channelSku || ''}: 2701–2712 填入 ${filled} 个值` });
+    this._persistMyEdits();
     showToast(`✓ 已填入在线表 2701–2712（${filled} 个月）并同步云端，可点「撤回在线表修改」恢复`, 'success');
     this.refresh();
     this.renderPredictModal(); // v303：填入后保留弹窗，此时「撤回在线表修改」可点
@@ -9906,17 +10095,16 @@ const ForecastUI = {
     const u = this._predictUndo;
     if (!u) { showToast('没有可撤回的填入记录', 'error'); return; }
     const all = Store.getData('forecast') || [];
-    const idx = all.findIndex(r => forecastKey(r) === u.key);
-    if (idx === -1) { showToast('未找到原始行，撤回失败', 'error'); return; }
-    const row = all[idx];
-    if (!row._edited || typeof row._edited !== 'object') row._edited = {};
+    if (!all.some(r => forecastKey(r) === u.key)) { showToast('未找到原始行，撤回失败', 'error'); return; }
+    const mine = this._myEditMap(true);
+    const ed = this._ensureMyRowEdit(mine, u.key);
     FUTURE_MONTHS.forEach(m => {
       const f = 'p' + m;
-      if (Object.prototype.hasOwnProperty.call(u.prev, f)) row._edited[f] = u.prev[f];
-      else delete row._edited[f];
+      if (Object.prototype.hasOwnProperty.call(u.prev, f)) ed[f] = u.prev[f];
+      else delete ed[f];
     });
-    if (!Object.keys(row._edited).length) delete row._edited; // 没有其他在线修改时保持行结构干净
-    Store.setData('forecast', all);
+    if (!Object.keys(ed).length) delete mine[u.key]; // 没有其他在线修改时保持行结构干净
+    this._persistMyEdits();
     Store.addHistory({ user: this.userName, role: 'forecast', action: '预测撤回', detail: `${u.sku || ''}: 撤回在线表修改，2701–2712 恢复为修改前` });
     this._predictUndo = null;
     showToast('↩ 已撤回：在线表 2701–2712 已恢复为修改前的值', 'success');

@@ -776,3 +776,6 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .fc-oth-tbl th { text-align: left; padding: 6px 8px; background: var(--bg-subtle, #f1f5f9); color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border, #e2e8f0); }
 .fc-oth-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border, #eef2f7); }
 .fc-oth-tbl tr:last-child td { border-bottom: none; }
+
+/* v342：渠道1 其他平台在线预估表 底部合计行 */
+.fc-oth-tbl tr.fc-oth-sum td { font-weight: 600; background: var(--bg-subtle, #f1f5f9); border-top: 1px solid var(--border, #e2e8f0); }
