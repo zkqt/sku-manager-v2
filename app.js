@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v346';
+const APP_CODE_VERSION = '20261225v347';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3707,10 +3707,12 @@ function buildForecastRows() {
     const k = forecastKey(r);
     const p = p6Map.get(k) || p6Map6.get(forecastSixKey(r)) || {};
     const merged = { ...r };
-    // v321：预测表运营负责人为脏值/空时（源表有 0 / -2146826246 共 456 行），用6平台表同平台同键的人名回填
-    if (!fcValidOpName(merged.opManager)) {
-      merged.opManager = fcValidOpName(p.opManager) || '';
-    }
+    // v347：运营负责人统一以 6平台表为准（七键匹配，含平台；6键跨平台会混运营，2827 组同名不同人）。
+    // 主表原运营名保留在 _origOpManager，供 SKU 详情弹窗显示「上一个预估运营」。
+    const origOp = fcValidOpName(r.opManager) ? String(r.opManager).trim() : '';
+    merged._origOpManager = origOp;
+    const p6Op = fcValidOpName(p.opManager) ? String(p.opManager).trim() : '';
+    merged.opManager = p6Op || origOp;
     // v294：6平台表承担主表以外的属性/财务/库存/历史字段，只补主表空缺、不覆盖运营编辑值
     [...PLATFORM6_FIELDS, ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m)].forEach(f => {
       if ((merged[f] === '' || merged[f] == null) && p[f] !== '' && p[f] != null) merged[f] = p[f];
@@ -10038,6 +10040,8 @@ const ForecastUI = {
       <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
         <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
         <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} · ${escapeHtml(row.opManager || '')}</span>
+        <!-- v347：匹配前预测主表里的原运营名（原预估运营），便于对照 6平台表当前负责人 -->
+        <span style="color:var(--text-muted);font-size:11px;margin-left:10px">上一个预估运营：${escapeHtml(row._origOpManager || '-')}</span>
       </div>
       <h4 style="margin:0 0 10px;font-size:14px">关键属性</h4>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px">${sixHtml}</div>
