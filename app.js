@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v345';
+const APP_CODE_VERSION = '20261225v346';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3715,6 +3715,11 @@ function buildForecastRows() {
     [...PLATFORM6_FIELDS, ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m)].forEach(f => {
       if ((merged[f] === '' || merged[f] == null) && p[f] !== '' && p[f] != null) merged[f] = p[f];
     });
+    // v346：2611/2612 历史销量统一以 6平台表为准（用户确认业务口径：预测主表同名字段有 6995/2575 行与 6平台表不符）；
+    // 6平台表缺失时才回退主表原值，运营在线修改不涉及这两列
+    ['h2611', 'h2612'].forEach(f => {
+      if (p[f] !== '' && p[f] != null) merged[f] = p[f];
+    });
     // v342：运营在线编辑值投影到展示字段（最高优先级）——来自各人 fcedit_* 合并后的索引；
     // 旧版直接写在主表行上的 _edited 已一次性迁走，这里不再读取
     const ed = editsIdx.get(k);
@@ -4328,7 +4333,7 @@ const HIST_MONTHS = ['2601','2602','2603','2604','2605','2606','2607','2608','26
 const HIST2_MONTHS = ['2501','2502','2503','2504','2505','2506','2507','2508','2509','2510','2511','2512'];
 // 预测主表自带的发货月列（列名形如「2611-发货」）
 const SHIP_MONTHS = ['2611','2612','2701','2702','2703'];
-// 预测主表自带的两个历史月（2611/2612）——属于主表列，不是 6平台表
+// 2611/2612 历史月：v346 起统一以 6平台表为准（主表旧列仅作缺值兜底）
 const MAIN_HIST_MONTHS = ['2611','2612'];
 // 6平台表负责回灌的字段（v294：严格按用户给的精简清单；主表 30 列不解析这些）
 // 身份六键由 forecastKey 单独匹配，不在此列表；历史月由 HIST_MONTHS/HIST2_MONTHS 单独回灌。
@@ -9329,7 +9334,7 @@ const FORECAST_COLS_ALL = [
   { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
   { f: 'fcStockoutDate', l: '断货日期' },
   { f: 'p6OnShelfDate', l: '最近批次上架日期' },
-  { f: 'h2612', l: '2612(T-2)历史销量' }, // v303：两列之间单独显示 2612 历史销售数据（来自 6平台表）
+  { f: 'h2612', l: '2612(T-2)历史销量' }, // v346：以 6平台表为准
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
   { f: 'waitContainer', l: MONTH_NOW + '待装柜(T-2)', group: 'ship' },
