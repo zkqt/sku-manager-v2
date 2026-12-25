@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v342';
+const APP_CODE_VERSION = '20261225v343';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -1044,6 +1044,8 @@ const Sync = {
         this.client.from('sku_sync').select('type').eq('type', FCEDIT_META_TYPE).maybeSingle(), 8000, '检查在线修改迁移标记');
       if (meta) return false;
       const base = Store.getData('forecast') || [];
+      // 主表还没拉到（登录瞬间 init 会早于首屏拉取完成）→ 什么都不写，等数据到位后（refresh）再迁
+      if (!base.length) return false;
       const legacyRows = base.filter(r => r._edited && typeof r._edited === 'object' && Object.keys(r._edited).length);
       let allEdits = null;
       try { allEdits = await this.pullForecastEdits(); } catch (e) { allEdits = null; }
@@ -9481,8 +9483,19 @@ const ForecastUI = {
     if (!this.userName) return;
     this.isAdmin = isRoleAdmin('forecast', this.userName);
     this._applyReadOnlyUi();
+    this._tryMigrateLegacy();
     this.renderTable();
     this.renderLastUpdate();
+  },
+
+  // v343：主表数据到位后再触发一次「旧版 _edited → 各人 fcedit_*」迁移（init 时常常还没拉到主表）
+  _migrateTried: false,
+  _tryMigrateLegacy() {
+    if (this._migrateTried) return;
+    if (typeof Sync === 'undefined' || !Sync.enabled) { this._migrateTried = true; return; }
+    if (!(Store.getData('forecast') || []).length) return; // 主表还没数据，下次 refresh 再说
+    this._migrateTried = true;
+    Sync.migrateLegacyForecastEdits().then(ok => { if (ok) this.refresh(); }).catch(e => console.warn('[forecast] 在线修改迁移失败', e));
   },
 
   renderLastUpdate() {
