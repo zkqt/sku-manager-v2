@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v337';
+const APP_CODE_VERSION = '20261225v338';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3440,6 +3440,12 @@ function fcFourKey(r) {
   if (!sku) return '';
   return [sku, n(r.channel), n(r.isCombo), n(r.country)].join('|');
 }
+// v338：5 键（4 键 + 是否FBA）——ops_detail 匹配优先用 5 键，命中不到再退 4 键
+function fcFiveKey(r) {
+  const k4 = fcFourKey(r);
+  if (!k4) return '';
+  return k4 + '|' + normalizeText(String(r.isFba == null ? '' : r.isFba));
+}
 function buildForecastRows() {
   const main = Store.getData('forecast') || [];
   const p6 = Store.getData('platform6') || [];
@@ -3461,13 +3467,16 @@ function buildForecastRows() {
     }
   });
   // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
-  // v335：运营看板明细（ops_detail）的「最近批次预计到货日期」—— 看板「最近批次上架日期」列用，按 4 键（sku+渠道+组合+国家）匹配
-  const opsMap4 = new Map();
+  // v335/v338：运营看板明细（ops_detail）的「最近批次预计到货日期」—— 看板「最近批次上架日期」列用
+  // 优先 5 键（sku+渠道+是否FBA+是否组合+国家），5 键没命中再退 4 键（sku+渠道+是否组合+国家）
+  const opsMap4 = new Map(), opsMap5 = new Map();
   (Store.getData('ops_detail') || []).forEach(r => {
-    const k4 = fcFourKey(r);
-    if (!k4 || opsMap4.has(k4)) return;
     const d = String(r.nextBatchDate || '').trim();
-    if (d) opsMap4.set(k4, d);
+    if (!d) return;
+    const k4 = fcFourKey(r);
+    if (k4 && !opsMap4.has(k4)) opsMap4.set(k4, d);
+    const k5 = fcFiveKey(r);
+    if (k5 && !opsMap5.has(k5)) opsMap5.set(k5, d);
   });
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
   const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
@@ -3504,7 +3513,7 @@ function buildForecastRows() {
     const k4 = fcFourKey(r);
     const p4 = p6Map4.get(k4) || {};
     merged.p6StockoutDate = p4.p6StockoutDate || p.p6StockoutDate || '';
-    merged.p6OnShelfDate = opsMap4.get(k4) || p4.p6OnShelfDate || p.p6OnShelfDate || '';
+    merged.p6OnShelfDate = opsMap5.get(fcFiveKey(r)) || opsMap4.get(k4) || p4.p6OnShelfDate || p.p6OnShelfDate || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
     const idx = out.length;
@@ -9109,6 +9118,8 @@ const FORECAST_COLS_ALL = [
   { f: 'cumulativeProfit', l: '累计利润率' },
   { f: 'realProfit', l: '实时利润率' },
   { f: 'forecastProfit', l: '预估利润率' },
+  // v338：售后率挪到预估利润率后面
+  { f: 'afterSalesRate', l: '售后率' },
   { f: 'approvalNote', l: '陈总年底备货备注' },
   // v310/v311：剩余年底备货量 + 年底备货量公式两列（紧跟陈总年底备货备注后）
   // v331：剩余年底备货量 / 公式建议 加表头数字筛选（大于/小于/等于/介于）
@@ -9116,7 +9127,6 @@ const FORECAST_COLS_ALL = [
   // v324：公式备注（加单 / 暂缓，有呆滞风险 / 不加单…）加入表头多选筛选；公式建议是数值，走数字筛选
   { f: 'fcFormulaSuggest', l: '公式建议', compact: true, narrow: true, minW: 56, filter: 'numeric', filterKey: 'formula-suggest' },
   { f: 'fcFormulaNote', l: '公式备注', compact: true, narrow: true, minW: 96, filter: 'multi', filterKey: 'formula-note' },
-  { f: 'afterSalesRate', l: '售后率' },
 ];
 
 // v314：SKU 详情弹窗销量趋势图（2025-1 – 2026-12 历史 + 2701–2712 在线实时预估，标历史最高/最低点与数值）
@@ -9550,12 +9560,13 @@ const ForecastUI = {
         if (isFrozen(c)) st.push(`min-width:${c.edit ? 74 : 90}px`, 'z-index:8');
         const tdAttr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''}${st.length ? ` style="${st.join(';')}"` : ''}${isNumCell ? ` data-fcnum="${escapeHtml(String(rawVal))}"` : ''}`;
         if (c.click === 'sku') {
-          // v337：标签小字竖排叠放在 SKU 上方，SKU 单独一行（列宽不变）
+          // v338：标签小字竖排叠放在 SKU 左侧（标签在 SKU 前面）
           const tagList = [];
           if (fcNegativeProfit(row)) tagList.push('<span class="fc-tag fc-tag-profit">负利润</span>');
           if (fcHighAfterSales(row)) tagList.push('<span class="fc-tag fc-tag-after">高售后</span>');
           if (fcSlowMoving(row)) tagList.push('<span class="fc-tag fc-tag-slow">滞销</span>');
-          html += `<td${tdAttr}><div class="fc-sku-wrap">${tagList.join('')}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></div></td>`;
+          const tagHtml = tagList.length ? `<span class="fc-tags-col">${tagList.join('')}</span>` : '';
+          html += `<td${tdAttr}><div class="fc-sku-wrap">${tagHtml}<span class="clickable stock-link" onclick="ForecastUI.showSkuDetails('${keyJs}')" title="点击查看关键属性 + 2025/2026 历史销量">${escapeHtml(val) || '-'}</span></div></td>`;
         } else if (c.edit && !this.isReadOnly) {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
           const cellCls = edited ? 'editable fc-edited' : 'editable';
