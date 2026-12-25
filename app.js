@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v349';
+const APP_CODE_VERSION = '20261225v350';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -180,7 +180,7 @@ const YM2_PREV2 = String(M_PREV2.year).slice(-2) + '-' + M_PREV2.month;
       // 保留用户设置类 + 小配置表（人员/更新时间/催更）+ sales/delivery 本地缓存：
       // sales/delivery 均已改为云端同步，但保留本地缓存避免升级时短暂空白，登录后自动轮询/刷新会同步最新。
       const keepKeys = ['skuv2_purchase_pwd', 'skuv2_supabase', 'skuv2_sync_sel', 'skuv2_personnel', 'skuv2_update_times', 'skuv2_nags',
-        'skuv2_data_delivery', 'skuv2_data_sales', 'skuv2_last_upload_delivery', 'skuv2_last_upload_sales'];
+        'skuv2_data_delivery', 'skuv2_data_sales', 'skuv2_last_upload_delivery', 'skuv2_last_upload_sales', 'skuv2_platform6_updated_at'];
       const saved = {};
       keepKeys.forEach(k => { try { saved[k] = localStorage.getItem(k); } catch (e) {} });
       Object.keys(localStorage).forEach(k => { if (k.startsWith('skuv2_')) localStorage.removeItem(k); });
@@ -1147,6 +1147,8 @@ const Sync = {
       }
       // 本机刚推上去的数据，标记为“已拉取”，避免下一次云端刷新再把自己刚推的数据全量下载一遍
       this._markPulled(type, nowTs);
+      // v350：管理员上传 6平台表后，立即同步权威上传时间，断货日期等公式当场生效
+      if (type === 'platform6') Store.setPlatform6UpdatedAt(nowTs);
       return true;
     } catch (e) {
       console.warn('[Sync] push 失败: ' + type, e);
@@ -1283,6 +1285,9 @@ const Sync = {
         }
       }
       if (!rows) throw (lastErr || new Error('拉取清单失败'));
+      // v350：清单里的 platform6.updated_at 即云端权威上传时间，先落本地供预测公式使用
+      const p6Meta = rows.find(r => r.type === 'platform6');
+      if (p6Meta && p6Meta.updated_at) Store.setPlatform6UpdatedAt(p6Meta.updated_at);
 
       // 跳过仍标记为 localOnly 的表（当前已无本地大表，全部可云端同步）
       // only 非空时（首屏分步拉取），只拉指定类型的表，其余后台补齐
@@ -1529,6 +1534,10 @@ const Sync = {
       return;
     }
     const tsMap = {};
+    // v350：每次清单查询都同步云端权威上传时间（即使表内容未变）
+    if (rows.some(r => r.type === 'platform6' && r.updated_at)) {
+      Store.setPlatform6UpdatedAt(rows.find(r => r.type === 'platform6').updated_at);
+    }
     let metaSig = '';
     rows.forEach(r => {
       if (!r.type) return;
@@ -1809,7 +1818,7 @@ const Store = {
     if (k === 'data_supplier' || k === 'data_delivery') {
       this._purchaseVersion = (this._purchaseVersion || 0) + 1;
     }
-    if (['data_forecast', 'data_platform6', 'data_ops_detail', 'data_year_end_qty', 'data_fcedits', 'update_times'].includes(k)) {
+    if (['data_forecast', 'data_platform6', 'data_ops_detail', 'data_year_end_qty', 'data_fcedits', 'update_times', 'platform6_updated_at'].includes(k)) {
       this._fcVersion = (this._fcVersion || 0) + 1;
     }
     // v321：预测主表/6平台表走 IndexedDB（不压缩、不占 localStorage、不卡主线程），内存立即可用
@@ -1959,6 +1968,15 @@ const Store = {
     this._set('update_times', u);
   },
   getUpdateTimes() { return this._get('update_times') || {}; },
+  // v350：预测公式的「上传日期」权威值 = sku_sync.platform6.updated_at（数据库真实上传时间），
+  // 不再使用 update_times.platform6 这个客户端副本（多机上传时旧副本会盖掉新时间）
+  getPlatform6UpdatedAt() { const o = this._get('platform6_updated_at'); return (o && o.ts) || ''; },
+  setPlatform6UpdatedAt(ts) {
+    if (!ts) return;
+    const old = this.getPlatform6UpdatedAt();
+    if (old && new Date(old).getTime() >= new Date(ts).getTime()) return;
+    this._set('platform6_updated_at', { ts });
+  },
   // 合并云端拉取的 update_times：逐 key 取较新时间戳，避免云端的陈旧/空副本覆盖本地刚上传的时间
   // （例如本地刚上传取消表、update_times['cancel'] 有值，但云端副本为空，直接覆盖会导致“供应商库存(8/7)”日期消失）
   mergeUpdateTimes(incoming) {
@@ -2267,6 +2285,7 @@ const Store = {
     localStorage.removeItem(this._key('personnel'));
     localStorage.removeItem(this._key('history'));
     localStorage.removeItem(this._key('update_times'));
+    localStorage.removeItem(this._key('platform6_updated_at'));
     localStorage.removeItem(this._key('nags'));
     localStorage.removeItem(this._key('dm_baselines'));
     localStorage.removeItem(this._key('dm_prev'));
@@ -3697,7 +3716,8 @@ function buildForecastRows() {
     if (k5 && !opsMap5.has(k5)) opsMap5.set(k5, d);
   });
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
-  const uploadDate = fcLocalDate((Store.getUpdateTimes() || {}).platform6);
+  // v350：以 sku_sync.platform6.updated_at 为准，老缓存无该值时才回退 update_times.platform6
+  const uploadDate = fcLocalDate(Store.getPlatform6UpdatedAt() || (Store.getUpdateTimes() || {}).platform6);
   const out = [];
   // v342：在线修改索引（每人一份 fcedit_*，按 key 合并）
   const editsIdx = fcBuildEditsIndex();
