@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v347';
+const APP_CODE_VERSION = '20261225v348';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3727,6 +3727,10 @@ function buildForecastRows() {
     const ed = editsIdx.get(k);
     if (ed) { Object.keys(ed).forEach(f => { merged[f] = ed[f]; }); merged._edited = Object.assign({}, ed); }
     else delete merged._edited;
+    // v348：Excel #N/A 错误码（-2146826246，含「Amazon：-2146826246」等带前缀形式）在备注列统一显示为空，不删行
+    ['forecastNote', 'shipNote'].forEach(f => {
+      if (merged[f] != null && String(merged[f]).indexOf('-2146826246') !== -1) merged[f] = '';
+    });
     merged._key = k;
     // v310/v311：剩余年底备货量 / 断货日期 / 公式建议 / 公式备注（实时按当前 6平台表上传日期 + 运营在线预估值计算）
     const yeQty = fcMatchYearEndQty(r, yeIdx);
