@@ -69,14 +69,17 @@ function fitFilterPanel(panel, btn, opts = {}) {
   panel.style.left = '';
   panel.style.right = '';
   panel.style.maxHeight = '';
-  const maxPanelWidth = Math.min(360, window.innerWidth - 8);
+  const wantMinWidth = parseInt(panel.style.minWidth, 10) || 0;
+  const maxPanelWidth = Math.min(Math.max(360, wantMinWidth), window.innerWidth - 8);
   panel.style.maxWidth = maxPanelWidth + 'px';
   const rect = btn.getBoundingClientRect();
   const panelWidth = Math.min(panel.offsetWidth || 220, maxPanelWidth);
   let left = rect.left;
-  if (left + panelWidth > window.innerWidth - 4) {
-    left = Math.max(4, rect.right - panelWidth);
+  if (left + panelWidth > window.innerWidth - 8) {
+    left = rect.right - panelWidth;
   }
+  // v353：横向滚动表格中列可能在视口外，钳制到视口内，避免面板弹到屏幕外看起来像“没反应/没了”
+  left = Math.max(4, Math.min(left, Math.max(4, window.innerWidth - panelWidth - 8)));
   panel.style.left = left + 'px';
   const naturalHeight = panel.offsetHeight;
   const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 8);
@@ -143,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v352';
+const APP_CODE_VERSION = '20261225v353';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -5196,8 +5199,9 @@ function openHeaderFilter(btn, uiName, col, event) {
     // 否则面板可能“看得见但点不到”（点击落不到面板上），表现为能弹出却没反应。
     if (panel.parentNode !== document.body) document.body.appendChild(panel);
     fitFilterPanel(panel, btn);
-    // 鼠标移开弹框自动消失
-    panel.onmouseleave = () => { panel.style.display = 'none'; panel.onmouseleave = null; };
+    // v353：数字/日期筛选面板不再「鼠标移开即关闭」——日期控件的原生日历弹出时鼠标必然离开面板，
+    // 会导致面板瞬间消失、输入框失焦，回车和选日期都失效。改为点击面板外部关闭（见全局 click 监听）。
+    panel.onmouseleave = null;
     // 强制重置 display，确保 toggleFilterPanel 判定为“需要打开”，避免面板一闪而过或没反应
     panel.style.display = 'none';
     // 同步输入框当前值并展开
@@ -8192,9 +8196,9 @@ function buildNumericFilterHtml(prefix, which, opHandler, applyHandler, clearHan
   return ''
     + `<div class="nf-op-group" id="${prefix}-${which}-ops">${opBtns}</div>`
     + `<div class="nf-inputs" id="${prefix}-${which}-inputs" style="display:${showInputs ? 'flex' : 'none'}">`
-    +   `<input type="${isDate ? 'date' : 'number'}" id="${prefix}-${which}-v1" class="nf-input${isDate ? ' nf-date' : ''}"${isDate ? '' : ' placeholder="输入数值"'} value="${v1 != null ? v1 : ''}" onkeydown="if(event.key==='Enter')${applyHandler}('${which}')">`
+    +   `<input type="${isDate ? 'date' : 'number'}" id="${prefix}-${which}-v1" class="nf-input${isDate ? ' nf-date' : ''}"${isDate ? '' : ' placeholder="输入数值"'} value="${v1 != null ? v1 : ''}" onkeydown="if(event.key==='Enter'){event.preventDefault();event.stopPropagation();${applyHandler}('${which}');}">`
     +   `<span class="nf-and" id="${prefix}-${which}-and" style="display:${showBetween ? 'inline' : 'none'}">至</span>`
-    +   `<input type="${isDate ? 'date' : 'number'}" id="${prefix}-${which}-v2" class="nf-input${isDate ? ' nf-date' : ''}"${isDate ? '' : ' placeholder="输入数值"'} value="${v2 != null ? v2 : ''}" style="display:${showBetween ? 'inline-block' : 'none'}" onkeydown="if(event.key==='Enter')${applyHandler}('${which}')">`
+    +   `<input type="${isDate ? 'date' : 'number'}" id="${prefix}-${which}-v2" class="nf-input${isDate ? ' nf-date' : ''}"${isDate ? '' : ' placeholder="输入数值"'} value="${v2 != null ? v2 : ''}" style="display:${showBetween ? 'inline-block' : 'none'}" onkeydown="if(event.key==='Enter'){event.preventDefault();event.stopPropagation();${applyHandler}('${which}');}">`
     + `</div>`
     + `<div class="nf-actions">`
     +   `<button type="button" class="btn-sm nf-clear" onclick="${clearHandler}">清空</button>`
@@ -8276,7 +8280,7 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
       current.op, current.v1, current.v2, def.type === 'date'
     );
     if (panel) {
-      if (def.type === 'date') panel.style.minWidth = '310px';
+      if (def.type === 'date') panel.style.minWidth = '380px';
       // 关键修复：如果 index.html 里还残留旧版预置面板（如下拉菜单式"等于(E)..."），
       // 直接替换成统一的新按钮式 HTML，让计划/运营页和采购页完全一致。
       panel.innerHTML = html;
@@ -8288,7 +8292,7 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
     panel.className = 'excel-filter-panel';
     panel.style.display = 'none';
     panel.setAttribute('onclick', 'event.stopPropagation()');
-    if (def.type === 'date') panel.style.minWidth = '310px';
+    if (def.type === 'date') panel.style.minWidth = '380px';
     panel.innerHTML = html;
     panel.dataset.op = current.op;
     document.body.appendChild(panel);
