@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v338';
+const APP_CODE_VERSION = '20261225v339';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3467,14 +3467,12 @@ function buildForecastRows() {
     }
   });
   // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
-  // v335/v338：运营看板明细（ops_detail）的「最近批次预计到货日期」—— 看板「最近批次上架日期」列用
-  // 优先 5 键（sku+渠道+是否FBA+是否组合+国家），5 键没命中再退 4 键（sku+渠道+是否组合+国家）
-  const opsMap4 = new Map(), opsMap5 = new Map();
+  // v335/v338/v339：运营看板明细（ops_detail）的「最近批次预计到货日期」—— 看板「最近批次上架日期」列用
+  // v339：严格 5 键（渠道SKU+渠道+是否FBA+是否组合+国家）全部一致才匹配，缺一项都算不匹配（不退回 4 键、不取 6 平台表）
+  const opsMap5 = new Map();
   (Store.getData('ops_detail') || []).forEach(r => {
     const d = String(r.nextBatchDate || '').trim();
     if (!d) return;
-    const k4 = fcFourKey(r);
-    if (k4 && !opsMap4.has(k4)) opsMap4.set(k4, d);
     const k5 = fcFiveKey(r);
     if (k5 && !opsMap5.has(k5)) opsMap5.set(k5, d);
   });
@@ -3513,7 +3511,7 @@ function buildForecastRows() {
     const k4 = fcFourKey(r);
     const p4 = p6Map4.get(k4) || {};
     merged.p6StockoutDate = p4.p6StockoutDate || p.p6StockoutDate || '';
-    merged.p6OnShelfDate = opsMap5.get(fcFiveKey(r)) || opsMap4.get(k4) || p4.p6OnShelfDate || p.p6OnShelfDate || '';
+    merged.p6OnShelfDate = opsMap5.get(fcFiveKey(r)) || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
     const idx = out.length;
@@ -8999,7 +8997,8 @@ function fcNegativeProfit(row) {
 }
 // 预测单元格显示值：覆盖时间节点转短日期；利润率/售后率转百分比
 function fcCellDisplay(f, val) {
-  if (f === 'coverNode' || f === 'p6StockoutDate' || f === 'p6OnShelfDate') return fcShortDate(val);
+  if (f === 'p6OnShelfDate') return fcShortDate(val) || '-'; // v339：5 键未匹配上填 -
+  if (f === 'coverNode' || f === 'p6StockoutDate') return fcShortDate(val);
   if (FC_PCT_FIELDS.has(f)) return fcPct(val);
   return val;
 }
