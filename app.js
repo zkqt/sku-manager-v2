@@ -143,7 +143,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v350';
+const APP_CODE_VERSION = '20261225v352';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -8180,8 +8180,10 @@ function headerMultiSelectMixin(idPrefix, filterDefs, renderFnName, managerField
 // idPrefix: 元素 id 前缀（'plan' / 'op'）；filterDefs: 筛选列定义；renderFnName: 应用后重渲染的方法名
 // 统一的数字筛选面板 HTML（主表格与需补订单共用）：分段式运算符 + 数字输入框
 // opHandler/applyHandler/clearHandler 为可点击时调用的函数名片段（如 'PlanUI.setFilterOp'）
-function buildNumericFilterHtml(prefix, which, opHandler, applyHandler, clearHandler, currentOp, v1, v2) {
-  const ops = [['all', '全部'], ['gt', '大于'], ['lt', '小于'], ['eq', '等于'], ['between', '介于']];
+function buildNumericFilterHtml(prefix, which, opHandler, applyHandler, clearHandler, currentOp, v1, v2, isDate) {
+  const ops = isDate
+    ? [['all', '全部'], ['gt', '晚于'], ['lt', '早于'], ['eq', '等于'], ['between', '介于']]
+    : [['all', '全部'], ['gt', '大于'], ['lt', '小于'], ['eq', '等于'], ['between', '介于']];
   const opBtns = ops.map(([op, label]) =>
     `<button type="button" class="nf-op-btn${op === currentOp ? ' active' : ''}" data-op="${op}" onclick="${opHandler}('${which}','${op}')">${label}</button>`
   ).join('');
@@ -8190,9 +8192,9 @@ function buildNumericFilterHtml(prefix, which, opHandler, applyHandler, clearHan
   return ''
     + `<div class="nf-op-group" id="${prefix}-${which}-ops">${opBtns}</div>`
     + `<div class="nf-inputs" id="${prefix}-${which}-inputs" style="display:${showInputs ? 'flex' : 'none'}">`
-    +   `<input type="number" id="${prefix}-${which}-v1" class="nf-input" placeholder="输入数值" value="${v1 != null ? v1 : ''}" onkeydown="if(event.key==='Enter')${applyHandler}('${which}')">`
+    +   `<input type="${isDate ? 'date' : 'number'}" id="${prefix}-${which}-v1" class="nf-input${isDate ? ' nf-date' : ''}"${isDate ? '' : ' placeholder="输入数值"'} value="${v1 != null ? v1 : ''}" onkeydown="if(event.key==='Enter')${applyHandler}('${which}')">`
     +   `<span class="nf-and" id="${prefix}-${which}-and" style="display:${showBetween ? 'inline' : 'none'}">至</span>`
-    +   `<input type="number" id="${prefix}-${which}-v2" class="nf-input" placeholder="输入数值" value="${v2 != null ? v2 : ''}" style="display:${showBetween ? 'inline-block' : 'none'}" onkeydown="if(event.key==='Enter')${applyHandler}('${which}')">`
+    +   `<input type="${isDate ? 'date' : 'number'}" id="${prefix}-${which}-v2" class="nf-input${isDate ? ' nf-date' : ''}"${isDate ? '' : ' placeholder="输入数值"'} value="${v2 != null ? v2 : ''}" style="display:${showBetween ? 'inline-block' : 'none'}" onkeydown="if(event.key==='Enter')${applyHandler}('${which}')">`
     + `</div>`
     + `<div class="nf-actions">`
     +   `<button type="button" class="btn-sm nf-clear" onclick="${clearHandler}">清空</button>`
@@ -8210,8 +8212,26 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
     const n = parseFloat(s);
     return isNaN(n) ? null : n;
   };
-  mixin._nfMatches = function (rowVal, filter) {
+  mixin._nfMatches = function (rowVal, filter, isDate) {
     if (!filter || filter.op === 'all') return true;
+    // v351：日期列按 yyyy-mm-dd 字符串比较（字典序即时间序），空白日期不参与筛选；
+    // 区间允许只填一端（如「晚于 2027-01-01」或「介于 2027-01-01 至 空」）
+    if (isDate) {
+      const s = String(rowVal == null ? '' : rowVal).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+      const v1 = filter.v1 || '', v2 = filter.v2 || '';
+      switch (filter.op) {
+        case 'eq': return !!v1 && s === v1;
+        case 'gt': return !!v1 && s > v1;
+        case 'lt': return !!v1 && s < v1;
+        case 'between': {
+          if (!v1 && !v2) return true;
+          const lo = v1 || '0000-00-00', hi = v2 || '9999-99-99';
+          return s >= (lo <= hi ? lo : hi) && s <= (lo <= hi ? hi : lo);
+        }
+        default: return true;
+      }
+    }
     const a = this._nfToNum(rowVal);
     if (a === null) return false;
     const v1 = parseFloat(filter.v1);
@@ -8235,7 +8255,7 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
   mixin.applyNumericFilters = function (data) {
     filterDefs.forEach(d => {
       const flt = this[d.prop];
-      if (flt && flt.op !== 'all') data = data.filter(r => this._nfMatches(r[d.field], flt));
+      if (flt && flt.op !== 'all') data = data.filter(r => this._nfMatches(r[d.field], flt, d.type === 'date'));
     });
     return data;
   };
@@ -8253,9 +8273,10 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
       uiName + '.setFilterOp',
       uiName + '.applyFilter',
       uiName + ".clearFilter('" + which + "')",
-      current.op, current.v1, current.v2
+      current.op, current.v1, current.v2, def.type === 'date'
     );
     if (panel) {
+      if (def.type === 'date') panel.style.minWidth = '310px';
       // 关键修复：如果 index.html 里还残留旧版预置面板（如下拉菜单式"等于(E)..."），
       // 直接替换成统一的新按钮式 HTML，让计划/运营页和采购页完全一致。
       panel.innerHTML = html;
@@ -8267,6 +8288,7 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
     panel.className = 'excel-filter-panel';
     panel.style.display = 'none';
     panel.setAttribute('onclick', 'event.stopPropagation()');
+    if (def.type === 'date') panel.style.minWidth = '310px';
     panel.innerHTML = html;
     panel.dataset.op = current.op;
     document.body.appendChild(panel);
@@ -8321,8 +8343,13 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
     const v2Raw = (document.getElementById(idPrefix + '-' + which + '-v2')?.value || '').trim();
     // 容错：用户只填了数值却没选运算符时，默认按“等于”处理，避免点击确定后“没反应”
     if (op === 'all' && v1Raw !== '') op = 'eq';
-    const f = op === 'all' ? null : { op, v1: v1Raw === '' ? null : parseFloat(v1Raw.replace(/,/g, '')), v2: v2Raw === '' ? null : parseFloat(v2Raw.replace(/,/g, '')) };
     const def = filterDefs.find(d => d.col === which);
+    const isDate = !!(def && def.type === 'date');
+    const f = op === 'all' ? null : {
+      op,
+      v1: v1Raw === '' ? null : (isDate ? v1Raw : parseFloat(v1Raw.replace(/,/g, ''))),
+      v2: v2Raw === '' ? null : (isDate ? v2Raw : parseFloat(v2Raw.replace(/,/g, '')))
+    };
     if (def) this[def.prop] = f;
     if (panel) panel.style.display = 'none';
     this[renderFnName]();
@@ -9346,7 +9373,9 @@ const FORECAST_COLS_ALL = [
   ...FORECAST_COLS_CORE.slice(0, 3),
   { f: 'bigCategory', l: '大类', filter: 'multi', filterKey: 'big-category' },
   ...FORECAST_COLS_CORE.slice(3),
-  { f: 'goodsId', l: '货品ID', filter: 'multi', filterKey: 'goods-id' },
+  // v352：货品ID / 计划名字仅计划人员（全员只读）登录时显示；计划名字取 6平台表 planManager
+  { f: 'goodsId', l: '货品ID', filter: 'multi', filterKey: 'goods-id', planOnly: true },
+  { f: 'planManager', l: '计划名字', filter: 'multi', filterKey: 'plan-name', planOnly: true },
   { f: 'displayName', l: '品类', filter: 'multi', filterKey: 'name' },
   { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status', compact: true },
   // v302：采购员/计划负责人挪进 SKU 详情弹窗，主表删除这两列
@@ -9359,8 +9388,8 @@ const FORECAST_COLS_ALL = [
   { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true },
   { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true },
   { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
-  { f: 'fcStockoutDate', l: '断货日期' },
-  { f: 'p6OnShelfDate', l: '最近批次上架日期' },
+  { f: 'fcStockoutDate', l: '断货日期', filter: 'numeric', filterKey: 'stockout-date', filterType: 'date' },
+  { f: 'p6OnShelfDate', l: '最近批次上架日期', filter: 'numeric', filterKey: 'on-shelf-date', filterType: 'date' },
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v346：以 6平台表为准
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
@@ -9758,7 +9787,8 @@ const ForecastUI = {
     // v330：列设置——按当前视图的隐藏清单过滤后再做发货分组收起
     const allBaseCols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
     const hiddenSet = new Set(this._getHiddenCols(this.viewMode));
-    const baseCols = allBaseCols.filter(c => !hiddenSet.has(c.f));
+    // v352：货品ID / 计划名字只在计划人员（全员只读）登录时显示
+    const baseCols = allBaseCols.filter(c => !hiddenSet.has(c.f) && (!c.planOnly || this.isReadOnly));
     // 列设置按钮显示已隐藏数量
     const pickerBtn = $('#fc-col-picker-btn');
     if (pickerBtn) pickerBtn.textContent = hiddenSet.size ? `🧩 列设置（已隐藏 ${hiddenSet.size}）` : '🧩 列设置';
@@ -9806,7 +9836,7 @@ const ForecastUI = {
       // v331：多选筛选 / 数字筛选 统一按钮（数字筛选命中时按钮高亮）
       const filterActive = c.filter === 'numeric' && c.filterKey && this._fcNumFilterActive && this._fcNumFilterActive(c.filterKey);
       const filterBtn = (c.filter && c.filterKey)
-        ? `<button type="button" class="col-filter-btn${filterActive ? ' col-filter-active' : ''}" title="${c.filter === 'numeric' ? '数字筛选' : '多选筛选'}" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
+        ? `<button type="button" class="col-filter-btn${filterActive ? ' col-filter-active' : ''}" title="${c.filterType === 'date' ? '日期区间筛选' : (c.filter === 'numeric' ? '数字筛选' : '多选筛选')}" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
       if (c.groupCollapsed) {
         html += `<th${attr} title="点击展开 7 列：${escapeHtml(MONTH_NOW)}待装柜/装柜中/待发货/已发货/交付数量/剩余交付/物流未处理"><button type="button" class="fc-group-toggle" onclick="ForecastUI.toggleShipGroup(event)" title="展开分组">＋</button><span class="fc-group-label">${escapeHtml(c.l)}</span></th>`;
       } else {
@@ -10291,6 +10321,8 @@ const ForecastUI = {
 // v297：预测看板表头多选筛选（平台/渠道/显示名称/大类/销售状态）——复用运营看板同款 mixin
 const FORECAST_MULTI_FILTERS = [
   { col: 'platform', prop: 'platformFilter', field: 'platform', label: '平台' },
+  // v352：计划名字（6平台表 planManager，仅计划人员登录显示该列）
+  { col: 'plan-name', prop: 'planNameFilter', field: 'planManager', label: '计划名字' },
   { col: 'channel', prop: 'channelFilter', field: 'channel', label: '渠道' },
   { col: 'goods-id', prop: 'goodsIdFilter', field: 'goodsId', label: '货品ID' },
   { col: 'name', prop: 'nameFilter', field: 'displayName', label: '品类' },
@@ -10306,6 +10338,9 @@ Object.assign(ForecastUI, headerMultiSelectMixin('ForecastUI', FORECAST_MULTI_FI
 const FORECAST_NUM_FILTERS = [
   { col: 'year-end-qty', prop: 'yearEndQtyFilter', field: 'fcYearEndQty' },
   { col: 'formula-suggest', prop: 'formulaSuggestFilter', field: 'fcFormulaSuggest' },
+  // v351/v352：断货日期、最近批次上架日期区间筛选（晚于/早于/等于/介于，yyyy-mm-dd）
+  { col: 'stockout-date', prop: 'stockoutDateFilter', field: 'fcStockoutDate', type: 'date' },
+  { col: 'on-shelf-date', prop: 'onShelfDateFilter', field: 'p6OnShelfDate', type: 'date' },
 ];
 Object.assign(ForecastUI, numericFilterMixin('ForecastUI', FORECAST_NUM_FILTERS, 'renderTable'));
 ForecastUI.clearAllNumFilters = function () {
