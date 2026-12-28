@@ -146,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v359';
+const APP_CODE_VERSION = '20261228v360';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9477,7 +9477,7 @@ const FORECAST_COLS_CORE = [
   { f: 'platform', l: '平台', filter: 'multi', filterKey: 'platform' },
   { f: 'channel', l: '渠道', filter: 'multi', filterKey: 'channel' },
   { f: 'channelSku', l: '渠道SKU', freeze: true, click: 'sku' },
-  { f: 'opManager', l: '运营负责人', freeze: true },
+  { f: 'opManager', l: '运营负责人', freeze: true, filter: 'multi', filterKey: 'op-manager' },
   ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true, month: true })),
   { f: 'forecastNote', l: '预测备注', edit: true },
   { f: 'coverNode', l: '覆盖时间节点', edit: true },
@@ -10001,7 +10001,10 @@ const ForecastUI = {
       const attr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''} style="${st.join(';')}"`;
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
       // v331：多选筛选 / 数字筛选 统一按钮（数字筛选命中时按钮高亮）
-      const filterActive = c.filter === 'numeric' && c.filterKey && this._fcNumFilterActive && this._fcNumFilterActive(c.filterKey);
+      // v360：多选筛选激活时同样高亮（renderTable 重建表头后不丢高亮）
+      const multiDef = c.filter === 'multi' && c.filterKey && FORECAST_MULTI_FILTERS.find(d => d.col === c.filterKey);
+      const filterActive = (c.filter === 'numeric' && c.filterKey && this._fcNumFilterActive && this._fcNumFilterActive(c.filterKey))
+        || !!(multiDef && this[multiDef.prop] && this[multiDef.prop].size > 0);
       const filterBtn = (c.filter && c.filterKey)
         ? `<button type="button" class="col-filter-btn${filterActive ? ' col-filter-active' : ''}" title="${c.filterType === 'date' ? '日期区间筛选' : (c.filter === 'numeric' ? '数字筛选' : '多选筛选')}" data-filter-ui="ForecastUI" data-filter-col="${c.filterKey}" data-header-filter="ForecastUI-${c.filterKey}">▼</button>` : '';
       if (c.groupCollapsed) {
@@ -10499,6 +10502,8 @@ const FORECAST_MULTI_FILTERS = [
   // v352：计划名字（6平台表 planManager，仅计划人员登录显示该列）
   { col: 'plan-name', prop: 'planNameFilter', field: 'planManager', label: '计划名字' },
   { col: 'channel', prop: 'channelFilter', field: 'channel', label: '渠道' },
+  // v360：运营负责人多选筛选（选项按权限范围：组长=自己+组员，普通运营=自己，只读/管理员=全部）
+  { col: 'op-manager', prop: 'opManagerFilter', field: 'opManager', label: '运营负责人' },
   { col: 'goods-id', prop: 'goodsIdFilter', field: 'goodsId', label: '货品ID' },
   { col: 'name', prop: 'nameFilter', field: 'displayName', label: '品类' },
   { col: 'big-category', prop: 'bigCategoryFilter', field: 'bigCategory', label: '大类' },
