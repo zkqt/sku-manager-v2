@@ -146,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v360';
+const APP_CODE_VERSION = '20261228v361';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -10442,11 +10442,59 @@ const ForecastUI = {
   },
 
   // ---- 导出：运营/管理员填进 xlsm 模板；v327 计划只读账号导出当前搜索 SKU 的在线表全部列 ----
+  // v361：组长导出可选范围（仅自己 / 全部行=自己+组员 / 仅修改过的行=自己+组员在线改过的，含组员自己改后的值）
+  _fcLeaderExportBase() {
+    const visible = forecastVisibleOpNames(this.userName);
+    return buildForecastRows().filter(r => visible.some(n => nameMatches(r.opManager, n)));
+  },
+  _fcLeaderExportRows(scope) {
+    const base = this._fcLeaderExportBase();
+    if (scope === 'self') return base.filter(r => nameMatches(r.opManager, this.userName));
+    // v361：修改过的行 = 自己 + 组员中任意人在线改过的行（r._edited 已由 fcBuildEditsIndex 合并全部人修改）
+    if (scope === 'edited') return base.filter(r => r._edited && Object.keys(r._edited).length > 0);
+    return base; // all：自己 + 组员全部行（不受页面筛选影响）
+  },
+  openExportScopeModal() {
+    const counts = {
+      self: this._fcLeaderExportRows('self').length,
+      all: this._fcLeaderExportRows('all').length,
+      edited: this._fcLeaderExportRows('edited').length,
+    };
+    const opts = [
+      ['all', '全部行（自己 + 组员）', '导出权限内全部 SKU，不受当前页面筛选影响'],
+      ['self', '仅自己名字的行', '只导出运营负责人为你本人的 SKU'],
+      ['edited', '仅修改过的行（自己 + 组员）', '导出在线修改过的 SKU，组员自己改的取组员改后的值'],
+    ];
+    Modal.show('选择导出范围', `
+      <p style="margin:0 0 12px;color:var(--text-muted);font-size:13px">导出为 xlsm 模板（保留宏）。请选择本次要包含的行范围：</p>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        ${opts.map(([v, t, d], i) => `
+          <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;cursor:pointer">
+            <input type="radio" name="fc-export-scope" value="${v}" ${i === 0 ? 'checked' : ''} style="margin-top:3px">
+            <span><strong>${t}</strong> <span style="color:var(--text-muted);font-size:12px">（${counts[v]} 行）</span><br><span style="color:var(--text-muted);font-size:12px">${d}</span></span>
+          </label>`).join('')}
+      </div>
+      <div style="margin-top:16px;display:flex;gap:10px;justify-content:flex-end">
+        <button type="button" class="btn-sm" onclick="Modal.close()">取消</button>
+        <button type="button" class="btn-primary btn-sm" onclick="ForecastUI.confirmExportScope()">⬇️ 导出 xlsm</button>
+      </div>`);
+  },
+  confirmExportScope() {
+    const el = document.querySelector('input[name="fc-export-scope"]:checked');
+    const scope = el ? el.value : 'all';
+    Modal.close();
+    return this._doExportXlsm(this._fcLeaderExportRows(scope), scope);
+  },
   async exportAll() {
     // v327：计划只读账号按当前 SKU 搜索导出在线表全部列（无搜索则全部 SKU），不走 xlsm 宏模板
     if (this.isReadOnly || isForecastReadOnly(this.userName)) return this.exportReadOnlyOnlineTable();
+    // v361：组长弹窗选范围；其他运营/管理员保持原一键导出
+    if (!this.isAdmin && getOperationLeaderMembers(this.userName).length > 0) return this.openExportScopeModal();
     const all = this.isAdmin ? buildForecastRows() : this.getData();
-    if (!all.length) { showToast('暂无预测数据可导出', 'error'); return; }
+    return this._doExportXlsm(all, 'all');
+  },
+  async _doExportXlsm(all, scope) {
+    if (!all.length) { showToast('该范围暂无可导出的预测数据', 'error'); return; }
     // 运营在线改过的值优先，覆盖时间节点按短日期导出
     const getv = (r, f) => {
       const v = (r._edited && Object.prototype.hasOwnProperty.call(r._edited, f)) ? r._edited[f] : (r[f] ?? '');
@@ -10455,10 +10503,11 @@ const ForecastUI = {
     const aoa = all.map(r => FORECAST_EXPORT_COLS.map(c => getv(r, c.f)));
     try {
       const bytes = await fcBuildForecastXlsmBytes(aoa);
-      const fname = '销售预估_运营在线_' + new Date().toISOString().slice(0, 10) + '.xlsm';
+      const scopeLbl = ({ all: '全部行', self: '仅自己', edited: '仅修改行' })[scope] || '全部行';
+      const fname = '销售预估_' + (scope === 'all' ? '运营在线' : scopeLbl) + '_' + new Date().toISOString().slice(0, 10) + '.xlsm';
       fcDownloadBytes(bytes, fname, 'application/vnd.ms-excel.sheet.macroEnabled.12');
-      Store.addHistory({ user: this.userName, role: 'forecast', action: '导出预测全表', detail: all.length + ' 条（模板 xlsm，保留宏）' });
-      showToast('已导出 ' + all.length + ' 条（模板 xlsm，启用宏即可生成结果）', 'success');
+      Store.addHistory({ user: this.userName, role: 'forecast', action: '导出预测全表', detail: all.length + ' 条（' + scopeLbl + '，模板 xlsm，保留宏）' });
+      showToast('已导出 ' + all.length + ' 条（' + scopeLbl + '，模板 xlsm，启用宏即可生成结果）', 'success');
     } catch (e) {
       console.error('[exportAll] 生成 xlsm 模板失败', e);
       showToast('导出失败：' + ((e && e.message) || '未知错误'), 'error');
