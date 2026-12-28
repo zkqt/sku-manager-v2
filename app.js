@@ -146,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261225v358';
+const APP_CODE_VERSION = '20261228v359';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -992,6 +992,23 @@ const Sync = {
     });
   },
 
+  // ===== v359：预测列设置（每人一行 colpref_*）读写 =====
+  _colprefSig: '',
+  async pushColPref(user, prefs) {
+    if (!this.enabled || !this.client || !user) return false;
+    return this.push(fcColPrefType(user), prefs);
+  },
+  async pullMyColPref(user) {
+    if (!this.enabled || !this.client || !user) return null;
+    try {
+      const payload = await this._pullType(fcColPrefType(user));
+      return (payload && typeof payload === 'object' && !Array.isArray(payload)) ? payload : null;
+    } catch (e) {
+      debugLog('[Sync] 拉取列设置失败: ' + (e && e.message));
+      return null;
+    }
+  },
+
   // ===== v342：预测在线修改（每人一行 fcedit_*）读写 =====
   _fceditsSig: '',
   _fceditTs: null,
@@ -1542,14 +1559,19 @@ const Sync = {
       Store.setPlatform6UpdatedAt(rows.find(r => r.type === 'platform6').updated_at);
     }
     let metaSig = '';
+    let colPrefSig = ''; // v359：同一份清单顺带算列设置签名，零额外请求
     rows.forEach(r => {
       if (!r.type) return;
       tsMap[r.type] = r.updated_at;
       if (r.type.indexOf(FCEDIT_TYPE_PREFIX) === 0 && r.type !== FCEDIT_META_TYPE) {
         metaSig += (metaSig ? ',' : '') + r.type + '@' + r.updated_at;
       }
+      if (r.type.indexOf(COLPREF_TYPE_PREFIX) === 0) {
+        colPrefSig += (colPrefSig ? ',' : '') + r.type + '@' + r.updated_at;
+      }
     });
     metaSig = metaSig.split(',').filter(Boolean).sort().join(',');
+    colPrefSig = colPrefSig.split(',').filter(Boolean).sort().join(',');
     try {
       let changed = false;
       const pullTimes = this._getPullTimes();
@@ -1583,6 +1605,13 @@ const Sync = {
         try { if (await this.pullForecastEdits()) changed = true; } catch (e) {}
       }
       this._fceditsSig = metaSig;
+      // v359：列设置按人云端同步——本机列设置刚改过（_colPrefTimer 在途）时跳过，避免旧云值压回本次操作
+      if (!onRoleScreen && currentRole === 'forecast' && colPrefSig !== this._colprefSig) {
+        this._colprefSig = colPrefSig;
+        if (typeof ForecastUI !== 'undefined' && ForecastUI.userName && !ForecastUI._colPrefTimer) {
+          ForecastUI._loadCloudColPref();
+        }
+      }
       if (changed) {
         if (onRoleScreen) {
           renderLeaderboard('all');  // 角色选择页：刷新排行榜
@@ -3663,6 +3692,14 @@ const FCEDIT_META_TYPE = 'fcedit_meta'; // 迁移标记行（旧版 _edited 已�
 function fcEditType(user) { return FCEDIT_TYPE_PREFIX + encodeURIComponent(String(user == null ? '' : user)); }
 function fcEditDecodeType(type) {
   try { return decodeURIComponent(String(type || '').slice(FCEDIT_TYPE_PREFIX.length)); } catch (e) { return ''; }
+}
+// ===== v359：预测列设置按人云端保存 =====
+// 每人一行 sku_sync(type='colpref_<urlencode(姓名)>')，payload = {core:[隐藏字段...], all:[隐藏字段...]}。
+// 与 fcedit_* 一样只写自己那行，换电脑/换浏览器登录同一账号也能恢复上次列设置；本机 localStorage 作秒开缓存。
+const COLPREF_TYPE_PREFIX = 'colpref_';
+function fcColPrefType(user) { return COLPREF_TYPE_PREFIX + encodeURIComponent(String(user == null ? '' : user)); }
+function fcColPrefDecodeType(type) {
+  try { return decodeURIComponent(String(type || '').slice(COLPREF_TYPE_PREFIX.length)); } catch (e) { return ''; }
 }
 function fcGetAllEdits() {
   const m = Store._get('data_fcedits');
@@ -9654,14 +9691,19 @@ const ForecastUI = {
   tagFilter: { profit: false, after: false, slow: false }, // v298/v332：负利润/高售后/滞销标签筛选（可同时开，取交集）
   shipGroupOpen: false, // v302：全部列视图 7 个发货/交付列分组（默认收起）
   _predict: null,       // v301：预测工具当前编辑状态 { key, row, coef, values }
-  _hiddenCols: null,    // v330：列设置——各视图被隐藏的列（{ core:[f...], all:[f...] }，按账号存本机 localStorage）
+  _hiddenCols: null,    // v330：列设置——各视图被隐藏的列（{ core:[f...], all:[f...] }，按账号存本机 localStorage，v359 起同步云端）
+  _colPrefTimer: null,  // v359：本地改动防抖推送云端的定时器
+  _colPrefLocalSeq: 0,  // v359：本地改动序号，防止云端异步回包覆盖刚做的本地操作
   _pickerOpen: false,
   _predictUndo: null,   // v303：上次「填入在线表」前的快照 { key, sku, prev:{p2701..p2712旧值}, at }，供弹窗撤回
 
   init(userName) {
     this.userName = userName;
     this._hiddenCols = null; this._pickerOpen = false; // v330：换账号重新读取本人的列显示偏好
+    clearTimeout(this._colPrefTimer); this._colPrefTimer = null;
     const _panel = $('#fc-col-picker'); if (_panel) _panel.style.display = 'none';
+    // v359：登录后从云端恢复该账号上次列设置（本机 localStorage 先秒开渲染，云值到达后覆盖）
+    this._loadCloudColPref();
     this.isAdmin = isRoleAdmin('forecast', userName);
     this.currentPage = 0; this.editing = null;
     this._applyReadOnlyUi();
@@ -9798,6 +9840,53 @@ const ForecastUI = {
   isColHidden(f, mode) { return this._getHiddenCols(mode || this.viewMode).includes(f); },
   _saveHiddenCols(mode) {
     try { localStorage.setItem(this._hiddenKey(mode), JSON.stringify(this._getHiddenCols(mode))); } catch (e) {}
+    // v359：本机先立即写入，随后防抖把「我的」colpref_<姓名> 行推云端，换电脑登录同一账号自动恢复
+    this._colPrefLocalSeq++;
+    clearTimeout(this._colPrefTimer);
+    this._colPrefTimer = setTimeout(() => { this._colPrefTimer = null; this._pushMyColPref(); }, 700);
+  },
+  async _pushMyColPref() {
+    const user = this.userName;
+    if (!user || typeof Sync === 'undefined' || !Sync.enabled || !Sync.client) return;
+    const prefs = { core: this._getHiddenCols('core').slice(), all: this._getHiddenCols('all').slice() };
+    try {
+      await Sync.pushColPref(user, prefs);
+      // 自己刚推过，下一轮清单签名变化时不必再拉回自己的行
+      if (Sync._colprefSig) Sync._colprefSig = '';
+    } catch (e) { debugLog('[Sync] 保存列设置到云端失败: ' + (e && e.message)); }
+  },
+  async _loadCloudColPref() {
+    const user = this.userName;
+    if (!user || typeof Sync === 'undefined' || !Sync.enabled || !Sync.client) return;
+    const seq = this._colPrefLocalSeq;
+    try {
+      const prefs = await Sync.pullMyColPref(user);
+      if (seq !== this._colPrefLocalSeq || this.userName !== user) return; // 期间用户已在本机改动/换号
+      if (!prefs || typeof prefs !== 'object') {
+        // 旧版本机偏好一次性迁移上云（没有隐藏列则不写空行，避免无谓云端垃圾数据）
+        const local = { core: this._getHiddenCols('core'), all: this._getHiddenCols('all') };
+        if (local.core.length || local.all.length) this._pushMyColPref();
+        return;
+      }
+      const norm = (arr, valid) => Array.isArray(arr)
+        ? [...new Set(arr.filter(f => typeof f === 'string' && valid.has(f)))] : [];
+      const cloud = {
+        core: norm(prefs.core, new Set(FORECAST_COLS_CORE.map(c => c.f))),
+        all: norm(prefs.all, new Set(FORECAST_COLS_ALL.map(c => c.f)))
+      };
+      const cur = { core: this._getHiddenCols('core'), all: this._getHiddenCols('all') };
+      const same = ['core', 'all'].every(m =>
+        cloud[m].length === cur[m].length && cloud[m].every((f, i) => f === cur[m][i]));
+      if (same) return;
+      this._hiddenCols = cloud;
+      try {
+        localStorage.setItem(this._hiddenKey('core'), JSON.stringify(cloud.core));
+        localStorage.setItem(this._hiddenKey('all'), JSON.stringify(cloud.all));
+      } catch (e) {}
+      this.renderTable();
+      if (this._pickerOpen) this._renderColPicker();
+      showToast('已恢复「' + user + '」的云端列设置', 'info');
+    } catch (e) { debugLog('[Sync] 恢复云端列设置失败: ' + (e && e.message)); }
   },
   setColVisible(f, visible) {
     const mode = this.viewMode;
@@ -9857,7 +9946,7 @@ const ForecastUI = {
     panel.innerHTML = `<div class="fc-col-picker-head"><strong>${mode === 'all' ? '全部列' : '精简'} · 列设置</strong><span id="fc-col-picker-count">已隐藏 ${hidden.length}/${base.length}</span><button type="button" class="fc-col-picker-x" onclick="ForecastUI.closeColPicker()" title="关闭">✕</button></div>
       <div class="fc-col-picker-actions"><button type="button" class="btn-sm" onclick="ForecastUI.showAllCols()" title="清除本视图的隐藏设置，恢复显示全部列">全部显示</button><span>勾选=显示，取消=隐藏</span></div>
       <div class="fc-col-picker-list">${items}</div>
-      <div class="fc-col-picker-note">仅影响你自己页面的显示（存本机，按账号区分），不影响导出；精简/全部列分别记忆。</div>`;
+      <div class="fc-col-picker-note">仅影响你自己页面的显示（按账号存本机并同步云端，换电脑登录同账号自动恢复），不影响导出；精简/全部列分别记忆。</div>`;
   },
 
   renderTable() {
