@@ -146,7 +146,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v362';
+const APP_CODE_VERSION = '20261228v363';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3071,7 +3071,14 @@ const ExcelParser = {
         deliveryQty: get([MONTH_NOW + '交付数量', '12月交付数量']),
         remainingDelivery: get([MONTH_NOW + '剩余交付', '12月剩余交付']),
         logisticsPending: get([MONTH_NOW + '物流未处理', '12月物流未处理']),
-        nextMonthTarget: get([MONTH_NEXT + '发货目标', '1月发货目标']),
+        // v363：不能用 getField 的「包含匹配」——'1月发货目标' 会被排在前面的 '11月发货目标（T-2）' 先命中，
+        // 导致 1月目标取成 11月的值。先按表头真实写法「1月发货目标（T）」取（getField 第1步精确匹配，
+        // normalizeText 会把全角括号转半角，故两种括号写法统一命中）；取不到才退回不带 (T) 的关键词。
+        nextMonthTarget: (function () {
+          const exactT = get([MONTH_NEXT + '发货目标（T）', MONTH_NEXT + '发货目标(T)']);
+          if (exactT !== '' && exactT != null) return exactT;
+          return get([MONTH_NEXT + '发货目标']);
+        })(),
         // 财务 / 生产
         productionCycle: get(['生产周期']),
         moq: get(['起订量']),
@@ -9503,8 +9510,9 @@ const FORECAST_COLS_ALL = [
   // v328：列名「采购订单」= 未收订单 + 待审批订单（v322 起紧跟国内实仓库存）
   { f: 'domesticOrder', l: '采购订单' },
   // v332：采购订单后依次加可售天数（海外仓 / 海外仓+在途）→ 库龄大于180库存 → 断货日期 → 最近批次上架日期
-  { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true },
-  { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true },
+  // v363：两列加数字筛选
+  { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true, filter: 'numeric', filterKey: 'overseas-days' },
+  { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true, filter: 'numeric', filterKey: 'available-days' },
   { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
   { f: 'fcStockoutDate', l: '断货日期', filter: 'numeric', filterKey: 'stockout-date', filterType: 'date' },
   { f: 'p6OnShelfDate', l: '最近批次上架日期', filter: 'numeric', filterKey: 'on-shelf-date', filterType: 'date' },
@@ -10570,6 +10578,9 @@ const FORECAST_NUM_FILTERS = [
   // v351/v352：断货日期、最近批次上架日期区间筛选（晚于/早于/等于/介于，yyyy-mm-dd）
   { col: 'stockout-date', prop: 'stockoutDateFilter', field: 'fcStockoutDate', type: 'date' },
   { col: 'on-shelf-date', prop: 'onShelfDateFilter', field: 'p6OnShelfDate', type: 'date' },
+  // v363：海外仓可售天数 / 海外仓+在途可售天数（buildForecastRows 计算值，数值筛选）
+  { col: 'overseas-days', prop: 'overseasDaysFilter', field: 'fcOverseasDays' },
+  { col: 'available-days', prop: 'availableDaysFilter', field: 'fcAvailableDays' },
 ];
 Object.assign(ForecastUI, numericFilterMixin('ForecastUI', FORECAST_NUM_FILTERS, 'renderTable'));
 ForecastUI.clearAllNumFilters = function () {
