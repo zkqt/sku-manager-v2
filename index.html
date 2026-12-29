@@ -234,6 +234,12 @@
             <button type="button" class="btn-primary btn-sm" style="margin-top:8px" onclick="AdminUI.openYearEndQtyModal()" title="打开年底备货量上传窗口（上传/查看/清空）">📥 年底备货量窗口</button>
             <span class="upload-status" id="status-year_end_qty"></span>
           </div>
+          <div class="upload-zone" data-filetype="walmart">
+            <h3>🛒 沃尔玛目标（管理员上传 · 陈雨微 1月发货目标）</h3>
+            <p class="upload-desc">上传含「渠道 / 渠道SKU / 是否FBA / 是否组合 / 1月发货目标（T）」的 Excel。按这四键精确匹配（不做模糊包含），只覆盖陈雨微名下预测行的 1月目标；其他运营、其他渠道不受影响。</p>
+            <button type="button" class="btn-primary btn-sm" style="margin-top:8px" onclick="AdminUI.openWalmartModal()" title="打开沃尔玛目标上传窗口（上传/查看/清空）">📥 沃尔玛窗口</button>
+            <span class="upload-status" id="status-walmart"></span>
+          </div>
           <div class="upload-zone" data-filetype="delivery">
             <h3>📦 12月发货与采购交付明细（管理员上传，同步云端）</h3>
             <p class="upload-desc">发货目标/交付/装柜/物流数据，上传后全站自动同步</p>

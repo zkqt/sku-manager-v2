@@ -109,6 +109,46 @@ function normalizeText(s) {
   return String(s || '').replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase();
 }
 
+// v364：只做「标准化后完全相等」的精确取值，不走 getField 第3步包含匹配。
+// 用于渠道/在途/数量/月份目标等容易被更长列名串走的字段（如 1月 vs 11月、渠道 vs 渠道SKU、在途 vs 在库+在途可售天数）。
+// 仍保留复合表头 grp|sub 的 sub 精确命中。
+function gfExact(obj, keywords) {
+  const normKws = keywords.map(k => normalizeText(k));
+  for (const src of [obj, obj && obj._raw].filter(Boolean)) {
+    for (const k in src) {
+      if (k.startsWith('_')) continue;
+      if (normKws.some(nkw => normalizeText(k) === nkw)) return src[k];
+    }
+    for (const k in src) {
+      if (k.startsWith('_')) continue;
+      const parts = k.split('|');
+      if (normKws.some(nkw => normalizeText(parts[parts.length - 1]) === nkw)) return src[k];
+    }
+  }
+  return '';
+}
+
+// v364：按「月份 + 发货目标」取列，先按带 (T)/(T-2) 的表头真实写法精确命中，
+// 再退到不带后缀的写法。绝不用包含匹配——否则 1月发货目标 会被 11月发货目标（T-2）抢先命中。
+function gfMonthTarget(obj, monthLabel) {
+  const suffixed = [
+    monthLabel + '发货目标（T）', monthLabel + '发货目标(T)',
+    monthLabel + '发货目标（T-2）', monthLabel + '发货目标(T-2)',
+  ];
+  const v = gfExact(obj, suffixed);
+  if (v !== '' && v != null) return v;
+  return gfExact(obj, [monthLabel + '发货目标']);
+}
+
+// v364：沃尔玛目标四键 = 渠道 + 渠道SKU + 是否FBA + 是否组合（不带国家/平台/PO）。
+// 标准化后「完全相等」才算命中，绝不做 includes 模糊包含。
+function walmartKey(r) {
+  const n = v => normalizeText(String(v == null ? '' : v));
+  const ch = n(r && r.channel), sku = n(r && r.channelSku);
+  if (!ch || !sku) return '';
+  return [ch, sku, n(r && r.isFba), n(r && r.isCombo)].join('|');
+}
+
 // 清洗“渠道”列：只保留“渠道+数字”前缀，防止多行表头把“渠道1-8EV6-D-否-否-海外仓”这类合并值读进来。
 function cleanChannelName(s) {
   const str = String(s || '').trim();
@@ -146,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v363';
+const APP_CODE_VERSION = '20261228v364';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -682,6 +722,8 @@ const SYNC_TYPES = [
   { key: 'forecast', label: '预测主表（云端同步·运营在线编辑自动保存）' },
   { key: 'platform6', label: '6平台表（属性/历史/财务/库存字段，云端同步·整表覆盖）' },
   { key: 'year_end_qty', label: '年底备货量（管理员上传·公式建议扣减项）', hidden: true },
+  // v364：沃尔玛目标表——只放陈雨微的 1月发货目标，按渠道+渠道SKU+FBA+组合四键精确覆盖预测表 1月目标
+  { key: 'walmart', label: '沃尔玛目标（管理员上传·陈雨微1月发货目标）', hidden: true },
   { key: 'delivery', label: '发货明细（可云端同步）', defaultOff: true },
   { key: 'supplier', label: '供应商追踪' },
   { key: 'cancel', label: '取消/退货' },
@@ -704,7 +746,7 @@ const ROLE_BASE_TYPES = ['personnel', 'update_times', 'whitelist'];
 const ROLE_SYNC_TYPES = {
   '': ['personnel', 'nags'], // 角色选择页：只拉名单和排行榜
   // v321：预测拉取/缓存再精简——whitelist 预测端用不到，不拉
-  forecast: ['personnel', 'update_times', 'forecast', 'platform6', 'year_end_qty', 'ops_detail'], // v336：补拉运营看板明细（最近批次上架日期用）
+  forecast: ['personnel', 'update_times', 'forecast', 'platform6', 'year_end_qty', 'ops_detail', 'walmart'], // v336：补拉运营看板明细；v364：补拉沃尔玛目标
   operation: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel'],
   plan: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish'],
   purchase: [...ROLE_BASE_TYPES, 'sales', 'supplier', 'cancel', 'replenish', 'goods', 'usage_guide'],
@@ -1344,7 +1386,7 @@ const Sync = {
 
       // 2. 按波次并发拉取变化的类型（小表优先、同时最多 3 张大表，避免上百并发请求互相抢带宽触发超时重试）
       //    失败时记录日志但继续拉取其他类型，避免某一类型异常导致整体失败
-      const SMALL_TYPES = ['personnel', 'update_times', 'nags', 'purchase_pwd', 'year_end_qty', 'cancel', 'replenish'];
+      const SMALL_TYPES = ['personnel', 'update_times', 'nags', 'purchase_pwd', 'year_end_qty', 'walmart', 'cancel', 'replenish'];
       todo.sort((a, b) => (SMALL_TYPES.includes(a.type) ? 0 : 1) - (SMALL_TYPES.includes(b.type) ? 0 : 1));
       const WAVE = 2; // v345：配合单浏览器 6 并发闸，避免多人同时首登互相抢连接
       let completed = 0;
@@ -1532,7 +1574,7 @@ const Sync = {
     let types = ['nags', 'personnel'];
     if (!onRoleScreen) {
       // v319：按角色只轮询本角色真正需要的表；预测角色不再每 25 秒检查 sales/supplier/cancel/ns_stock
-      if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty', 'ops_detail');
+      if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty', 'ops_detail', 'walmart');
       else if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales');
       else if (currentRole === 'purchase') types.push('supplier', 'replenish', 'sales');
     }
@@ -1688,12 +1730,12 @@ const Sync = {
     if (isAdmin) {
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, all: true });
     } else {
-      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'supplier', 'cancel', 'replenish'];
+      const critical = ['personnel', 'nags', 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'walmart', 'supplier', 'cancel', 'replenish'];
       let criticalForRole = critical.filter(t => roleTypes.includes(t));
       // v321：预测角色首屏只需主表+年底备货量即可显示核心列（平台/渠道/SKU/运营/2701-2712/备注），
       // 24MB 的6平台表改到后台拉取，拉完自动刷新补齐全部列/弹窗/公式
       if (currentRole === 'forecast') {
-        criticalForRole = roleTypes.filter(t => ['personnel', 'update_times', 'forecast', 'year_end_qty'].includes(t));
+        criticalForRole = roleTypes.filter(t => ['personnel', 'update_times', 'forecast', 'year_end_qty', 'walmart'].includes(t));
       }
       ok = await this.pull((label, pct) => updateGlobalLoading(label, pct), { silent, only: criticalForRole });
     }
@@ -1709,7 +1751,7 @@ const Sync = {
       if (!isAdmin) {
         const doneTypes = (typeof criticalForRole !== 'undefined' && currentRole === 'forecast')
           ? criticalForRole
-          : ['personnel','nags','sales','ops_detail','est_sales','ns_stock','forecast','platform6','year_end_qty','supplier','cancel','replenish'];
+          : ['personnel','nags','sales','ops_detail','est_sales','ns_stock','forecast','platform6','year_end_qty','walmart','supplier','cancel','replenish'];
         const rest = roleTypes.filter(t => !doneTypes.includes(t));
         if (rest.length) this.pull({ silent: true, only: rest }).then(() => {
           if (typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); // 预测：6平台表到位后重绘（全部列/公式/弹窗数据补齐）
@@ -1850,7 +1892,7 @@ const Store = {
     if (k === 'data_supplier' || k === 'data_delivery') {
       this._purchaseVersion = (this._purchaseVersion || 0) + 1;
     }
-    if (['data_forecast', 'data_platform6', 'data_ops_detail', 'data_year_end_qty', 'data_fcedits', 'update_times', 'platform6_updated_at'].includes(k)) {
+    if (['data_forecast', 'data_platform6', 'data_ops_detail', 'data_year_end_qty', 'data_walmart', 'data_fcedits', 'update_times', 'platform6_updated_at'].includes(k)) {
       this._fcVersion = (this._fcVersion || 0) + 1;
     }
     // v321：预测主表/6平台表走 IndexedDB（不压缩、不占 localStorage、不卡主线程），内存立即可用
@@ -2313,7 +2355,7 @@ const Store = {
   clearAll() {
     this._memCache.clear();
     try { BigCache.clear(); } catch (e) {}
-    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
+    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'walmart', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist', 'delivery_first', 'delivery_diff'].forEach(t => {
       localStorage.removeItem(this._key('data_' + t));
     });
     localStorage.removeItem(this._key('personnel'));
@@ -2751,6 +2793,7 @@ const ExcelParser = {
       case 'forecast': mapped = this.mapForecast(bestResult.data); break;
       case 'platform6': mapped = this.mapPlatform6(bestResult.data); break;
       case 'year_end_qty': mapped = this.mapYearEndQty(bestResult.data); break;
+      case 'walmart': mapped = this.mapWalmart(bestResult.data); break;
       case 'delivery': mapped = this.mapDelivery(bestResult.data); break;
       case 'goods': mapped = this.mapGoods(bestResult.data); break;
       default: mapped = bestResult.data; break;
@@ -2786,11 +2829,21 @@ const ExcelParser = {
     }
 
     // 3) 包含匹配兜底
+    // v364：月份关键词（如 `1月交付数量`）不能命中 `11月交付数量（T-2）`——
+    // 检查匹配起点前一个字符，是数字就拒绝（11月/21月等更长月份），从根上防跨月串列。
     for (const src of sources) {
       for (const k in src) {
         if (k.startsWith('_')) continue;
         const nk = normalizeText(k);
-        if (normKws.some(nkw => nk.includes(nkw))) return src[k];
+        const hit = normKws.some(nkw => {
+          if (!nk.includes(nkw)) return false;
+          if (/^\d+月/.test(nkw)) {
+            const idx = nk.indexOf(nkw);
+            if (idx > 0 && /\d/.test(nk[idx - 1])) return false;
+          }
+          return true;
+        });
+        if (hit) return src[k];
       }
     }
     return '';
@@ -2801,26 +2854,38 @@ const ExcelParser = {
     // 子字段匹配优先级：精确匹配(subPart===subKw) > 前缀匹配(subPart以subKw开头) > 包含匹配(subPart含subKw)
     // 这样“待交付箱单”能精确命中计数列，而不会误抓“9月待交付箱单交期”(金额/日期)等长尾列。
     const matchIn = (source) => {
-      let exact = null, starts = null, includesMatch = null;
+      // v364：分组也分「精确 > 前缀 > 包含」三级。原来只要 grpPart.includes('1月') 就算命中，
+      // 到 1 月时 '11月|目标' 会抢先命中 gc(['1月'],['目标']) 取成 11 月目标。
+      const rankGroup = (grpNorm, g) => {
+        if (grpNorm === g || grpNorm.startsWith(g + '|')) return 3;
+        if (grpNorm.startsWith(g)) return 2;
+        if (grpNorm.includes(g)) return 1;
+        return 0;
+      };
+      let best = null, bestScore = -1;
       for (const k in source) {
         if (k.startsWith('_')) continue;
         const parts = k.split('|');
         const isComposite = parts.length > 1;
         const grpPart = isComposite ? parts.slice(0, -1).join('|') : k;
         const subPart = isComposite ? parts[parts.length - 1] : k;
-        if (!groupKws.some(g => grpPart.includes(normalizeText(g)))) continue;
+        const grpNorm = normalizeText(grpPart);
+        let grank = 0;
+        for (const g of groupKws) grank = Math.max(grank, rankGroup(grpNorm, normalizeText(g)));
+        if (!grank) continue;
         const subNorm = normalizeText(subPart);
         for (const s of subKws) {
           const sn = normalizeText(s);
-          if (subNorm === sn) { if (exact === null) exact = source[k]; }
-          else if (subNorm.startsWith(sn)) { if (starts === null) starts = source[k]; }
-          else if (subNorm.includes(sn)) { if (includesMatch === null) includesMatch = source[k]; }
+          let srank = 0;
+          if (subNorm === sn) srank = 3;
+          else if (subNorm.startsWith(sn)) srank = 2;
+          else if (subNorm.includes(sn)) srank = 1;
+          if (!srank) continue;
+          const score = grank * 10 + srank;
+          if (score > bestScore) { bestScore = score; best = source[k]; }
         }
       }
-      if (exact !== null) return exact;
-      if (starts !== null) return starts;
-      if (includesMatch !== null) return includesMatch;
-      return undefined;
+      return best !== null ? best : undefined;
     };
     const r = matchIn(obj);
     if (r !== undefined) return r;
@@ -2895,7 +2960,7 @@ const ExcelParser = {
       const extra = {};
       for (const k in obj) { if (k.startsWith('_')) extra[k] = obj[k]; }
       return Object.assign(extra, {
-        channel: get(['渠道']),
+        channel: gfExact(obj, ['渠道']),
         channelSku: get(['渠道sku', 'sku']),
         isFba: get(['是否fba']),
         isCombo: get(['是否组合']),
@@ -2915,12 +2980,14 @@ const ExcelParser = {
         salesJul: get([YM_PREV, M_PREV.year + '年' + M_PREV.month, YM2_PREV]),
         salesAug: get([YM_NOW, M_NOW.year + '年' + M_NOW.month, YM2_NOW]),
         overseasStock: get(['海外仓总库存', '海外仓']),
-        inTransit: get(['在途']),
+        inTransit: gfExact(obj, ['在途（T-2）', '在途(T-2)', '在途']),
         domesticStock: get(['国内实仓库存', '国内实仓']),
         domesticOrder,
         availableDays: get(['可售天数']),
         // 交付相关字段统一改指销量大表(sales)的当前月列；当前月新表未上传时回退上月，避免整列空白。
-        augTarget: get([MONTH_NOW + '发货目标']) || gc([MONTH_NOW], ['目标']) || get([MONTH_PREV + '发货目标']) || gc([MONTH_PREV], ['目标']),
+        // v364：月份目标一律走 gfMonthTarget（带 (T)/(T-2) 表头精确命中），绝不用包含匹配——
+        // 否则转 1 月后 `1月发货目标` 会被 `11月发货目标（T-2）` 抢先命中。
+        augTarget: gfMonthTarget(obj, MONTH_NOW) || gc([MONTH_NOW], ['目标']) || gfMonthTarget(obj, MONTH_PREV) || gc([MONTH_PREV], ['目标']),
         deliveryQty: get([MONTH_NOW + '交付数量']) || gc([MONTH_NOW], ['交付数量', '交付']) || get([MONTH_PREV + '交付数量']) || gc([MONTH_PREV], ['交付数量', '交付']),
         remainingDelivery: get([MONTH_NOW + '剩余交付']) || gc([MONTH_NOW], ['剩余交付', '剩余']) || get([MONTH_PREV + '剩余交付']) || gc([MONTH_PREV], ['剩余交付', '剩余']),
         waitContainer: get([MONTH_NOW + '待装柜']) || gc([MONTH_NOW], ['待装柜']) || get([MONTH_PREV + '待装柜']) || gc([MONTH_PREV], ['待装柜']),
@@ -2947,7 +3014,7 @@ const ExcelParser = {
     return data.map(obj => {
       const get = (kws) => this.getField(obj, kws);
       return {
-        channel: get(['渠道']),
+        channel: gfExact(obj, ['渠道']),
         channelSku: get(['渠道sku', '渠道SKU', 'sku']),
         isFba: get(['是否fba']),
         isCombo: get(['是否组合']),
@@ -2969,7 +3036,7 @@ const ExcelParser = {
     return data.map(obj => {
       const get = (kws) => this.getField(obj, kws);
       return {
-        channel: get(['渠道']),
+        channel: gfExact(obj, ['渠道']),
         channelSku: get(['渠道sku', '渠道SKU', 'sku']),
         isFba: get(['是否fba']),
         isCombo: get(['是否组合']),
@@ -2993,7 +3060,7 @@ const ExcelParser = {
       const row = {
         reportMonth: get(['提报月份']),
         platform: get(['平台', '平台名称']),
-        channel: get(['渠道']),
+        channel: gfExact(obj, ['渠道']),
         channelSku: get(['渠道sku', 'sku', '渠道SKU']),
         isFba: get(['是否fba', 'fba']),
         isCombo: get(['是否组合', '组合']),
@@ -3035,7 +3102,7 @@ const ExcelParser = {
       const row = {
         // 六键身份（用于与预测主表匹配）
         platform: get(['平台', '平台名称']),
-        channel: get(['渠道']), channelSku: get(['渠道sku', 'sku', '渠道SKU']),
+        channel: gfExact(obj, ['渠道']), channelSku: get(['渠道sku', 'sku', '渠道SKU']),
         isFba: get(['是否fba', 'fba']), isCombo: get(['是否组合', '组合']),
         isPo: get(['是否po产品', '是否po', 'po']), country: get(['国家', '目的国家']),
         // 属性
@@ -3043,7 +3110,7 @@ const ExcelParser = {
         displayName: get(['显示名称']),
         bigCategory: get(['大类']),
         isNewProduct: get(['新品标记', '新品']),
-        salesStatus: get(['销售状态', '状态']),
+        salesStatus: gfExact(obj, ['销售状态']),
         isBiasWarehouse: get(['是否偏仓', '偏仓']),
         priority: get(['优先级']),
         priorityBuyer: get(['采购员', '采购负责人']),
@@ -3056,14 +3123,14 @@ const ExcelParser = {
         monthlySales: get(['正常库存月销']),
         // 库存
         overseasTotal: get(['海外仓总库存', '海外总库存']),
-        inTransit: get(['在途']),
+        inTransit: gfExact(obj, ['在途（T-2）', '在途(T-2)', '在途']),
         domesticProcess: get(['国内处理']),
         domesticStock: get(['国内实仓库存']),
         // 可售天数
         availableDays: get(['在库可售天数', '可售天数']),
         availableDaysTransit: get(['在库+在途可售天数', '在库在途可售天数']),
         // 交付（当前月 / 下月，随系统月份自动切换；固定 12月/1月 兜底兼容老表）
-        augTarget: get([MONTH_NOW + '发货目标', '12月发货目标']),
+        augTarget: gfMonthTarget(obj, MONTH_NOW) || gfMonthTarget(obj, '12月'),
         waitContainer: get([MONTH_NOW + '待装柜', '12月待装柜']),
         loading: get([MONTH_NOW + '装柜中', '12月装柜中']),
         waitShip: get([MONTH_NOW + '待发货', '12月待发货']),
@@ -3071,14 +3138,9 @@ const ExcelParser = {
         deliveryQty: get([MONTH_NOW + '交付数量', '12月交付数量']),
         remainingDelivery: get([MONTH_NOW + '剩余交付', '12月剩余交付']),
         logisticsPending: get([MONTH_NOW + '物流未处理', '12月物流未处理']),
-        // v363：不能用 getField 的「包含匹配」——'1月发货目标' 会被排在前面的 '11月发货目标（T-2）' 先命中，
-        // 导致 1月目标取成 11月的值。先按表头真实写法「1月发货目标（T）」取（getField 第1步精确匹配，
-        // normalizeText 会把全角括号转半角，故两种括号写法统一命中）；取不到才退回不带 (T) 的关键词。
-        nextMonthTarget: (function () {
-          const exactT = get([MONTH_NEXT + '发货目标（T）', MONTH_NEXT + '发货目标(T)']);
-          if (exactT !== '' && exactT != null) return exactT;
-          return get([MONTH_NEXT + '发货目标']);
-        })(),
+        // v363/v364：月份目标绝不走 getField 包含匹配（1月会被 11月发货目标（T-2）抢先命中）。
+        // 先按表头真实写法「N月发货目标（T）/(T-2)」精确命中，再退到不带后缀的精确写法。
+        nextMonthTarget: gfMonthTarget(obj, MONTH_NEXT),
         // 财务 / 生产
         productionCycle: get(['生产周期']),
         moq: get(['起订量']),
@@ -3114,11 +3176,11 @@ const ExcelParser = {
     (data || []).forEach(obj => {
       const get = (kws) => this.getField(obj, kws);
       const sku = get(['渠道sku', 'sku', '渠道SKU']);
-      const qtyRaw = get(['年底备货量', '年底备货数量', '备货量', '数量']);
+      const qtyRaw = gfExact(obj, ['年底备货量', '年底备货数量', '备货量', '数量']);
       if (sku === '' || sku == null || qtyRaw === '' || qtyRaw == null) return;
       const n = parseFloat(String(qtyRaw).replace(/,/g, ''));
       if (isNaN(n)) return;
-      const channel = get(['渠道']), isFba = get(['是否fba', 'fba']), isCombo = get(['是否组合', '组合']),
+      const channel = gfExact(obj, ['渠道']), isFba = get(['是否fba', 'fba']), isCombo = get(['是否组合', '组合']),
         isPo = get(['是否po产品', '是否po', 'po']), country = get(['国家', '目的国家']);
       const row = {
         channel: channel || '', channelSku: sku, isFba: isFba || '', isCombo: isCombo || '',
@@ -3134,6 +3196,28 @@ const ExcelParser = {
     return [...map.values()];
   },
 
+  // v364：沃尔玛目标表——只取 渠道 / 渠道SKU / 是否FBA / 是否组合 / 1月发货目标。
+  // 所有键字段走 gfExact（标准化完全相等），目标走 gfMonthTarget（带 (T) 表头精确），
+  // 全程不触发包含匹配。同四键后上传的覆盖先上传的。
+  mapWalmart(data) {
+    const map = new Map();
+    (data || []).forEach(obj => {
+      const target = gfMonthTarget(obj, '1月') || gfMonthTarget(obj, MONTH_NEXT);
+      const row = {
+        channel: gfExact(obj, ['渠道']),
+        channelSku: gfExact(obj, ['渠道SKU', '渠道sku', 'sku']),
+        isFba: gfExact(obj, ['是否FBA', '是否fba']),
+        isCombo: gfExact(obj, ['是否组合']),
+        nextMonthTarget: target,
+      };
+      if (row.channelSku === '' || row.channelSku == null || target === '' || target == null) return;
+      const k = walmartKey(row);
+      if (k) map.set(k, row);
+    });
+    debugLog('[mapWalmart] 解析 ' + (data || []).length + ' 行 → 四键去重后 ' + map.size + ' 条');
+    return [...map.values()];
+  },
+
   // --- 发货交付明细 ---
   mapDelivery(data) {
     debugLog('[mapDelivery] 输入' + data.length + '行');
@@ -3145,7 +3229,7 @@ const ExcelParser = {
       const gc = (groupKws, subKws) => this.getFieldComposite(obj, groupKws, subKws);
       const mapped = {
         ...obj,
-        channel: get(['渠道']),
+        channel: gfExact(obj, ['渠道']),
         channelSku: get(['渠道sku']),
         comboSku: this._getComboSku(obj),
         isFba: get(['是否fba']),
@@ -3256,7 +3340,7 @@ const ExcelParser = {
 
       const result = {
         ...obj,
-        channel: get(['渠道']),
+        channel: gfExact(obj, ['渠道']),
         channelSku: get(['渠道sku']),
         comboSku: this._getComboSku(obj),
         isCombo: get(['是否组合']),
@@ -3339,7 +3423,7 @@ const ExcelParser = {
       const get = (kws) => this.getField(obj, kws);
       return {
         ...obj,
-        channel: get(['渠道']),
+        channel: gfExact(obj, ['渠道']),
         channelSku: get(['渠道sku', '渠道 sku', 'sku', 'SKU']),
         buyer: get(['采购员', '采购负责人']),
         // 2026-09 新版供应商库存表：工厂库存列(E列)；旧表为 供应商库存
@@ -3765,6 +3849,12 @@ function buildForecastRows() {
     if (k5 && !opsMap5.has(k5)) opsMap5.set(k5, d);
   });
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
+  // v364：沃尔玛目标——四键（渠道+渠道SKU+FBA+组合）精确索引，只作用于陈雨微名下预测行
+  const wmMap = new Map();
+  (Store.getData('walmart') || []).forEach(r => {
+    const k = walmartKey(r);
+    if (k && !wmMap.has(k)) wmMap.set(k, r.nextMonthTarget);
+  });
   // v350：以 sku_sync.platform6.updated_at 为准，老缓存无该值时才回退 update_times.platform6
   const uploadDate = fcLocalDate(Store.getPlatform6UpdatedAt() || (Store.getUpdateTimes() || {}).platform6);
   const out = [];
@@ -3792,6 +3882,12 @@ function buildForecastRows() {
     ['h2611', 'h2612'].forEach(f => {
       if (p[f] !== '' && p[f] != null) merged[f] = p[f];
     });
+    // v364：沃尔玛目标覆盖——仅限陈雨微，且必须四键完全相等才替换 1月目标；
+    // 其他运营、未命中的渠道/SKU 一律保持 6平台表原值（不做任何模糊匹配）。
+    if (normalizeText(String(merged.opManager || '')) === '陈雨微') {
+      const wt = wmMap.get(walmartKey(r));
+      if (wt !== '' && wt != null) merged.nextMonthTarget = wt;
+    }
     // v342：运营在线编辑值投影到展示字段（最高优先级）——来自各人 fcedit_* 合并后的索引；
     // 旧版直接写在主表行上的 _edited 已一次性迁走，这里不再读取
     const ed = editsIdx.get(k);
@@ -5786,6 +5882,64 @@ const AdminUI = {
     });
   },
 
+  // v364：管理员「沃尔玛目标」窗口——只放陈雨微的 1月发货目标，四键精确覆盖预测表对应行
+  openWalmartModal() {
+    const rows = Store.getData('walmart') || [];
+    const ut = (Store.getUpdateTimes() || {}).walmart;
+    const updTxt = ut ? new Date(ut).toLocaleString('zh-CN') : '未上传';
+    const body = `
+      <div style="font-size:13px;line-height:1.7">
+        <p style="margin:0 0 10px">上传含 <strong>渠道 / 渠道SKU / 是否FBA / 是否组合 / 1月发货目标（T）</strong> 的 Excel。按这四键<strong>精确匹配</strong>（不做模糊包含），只覆盖<strong>陈雨微</strong>名下预测行的 1月目标；其他运营、其他渠道不受影响。</p>
+        <p style="margin:0 0 12px;color:var(--text-muted)">当前云端：<strong>${rows.length}</strong> 条　|　上传时间：${escapeHtml(updTxt)}</p>
+        <label class="file-label"><input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleWalmartUpload(this.files[0])"><span class="btn-primary btn-sm">选择并上传 Excel</span></label>
+        <div id="wm-upload-status" style="margin-top:10px;font-size:12px"></div>
+        <div style="margin-top:18px;padding-top:12px;border-top:1px solid var(--border)">
+          <button type="button" class="btn-sm" style="background:#dc3545;color:#fff;border-color:#dc3545" onclick="AdminUI.clearWalmart()">🛑 清空沃尔玛目标</button>
+          <button type="button" class="btn-sm" style="margin-left:8px" onclick="Modal.close()">关闭</button>
+        </div>
+      </div>`;
+    Modal.show('🛒 沃尔玛目标（管理员上传 · 陈雨微 1月）', body);
+  },
+  async handleWalmartUpload(file) {
+    if (!file) return;
+    const st = $('#wm-upload-status');
+    if (st) { st.textContent = '正在解析...'; st.style.color = 'var(--text-muted)'; }
+    try {
+      const result = await ExcelParser.parse(file, 'walmart');
+      const rows = result.data || [];
+      if (!rows.length) throw new Error('未识别到「渠道/渠道SKU/是否FBA/是否组合/1月发货目标」列，或全部为空');
+      const ok = confirm('⚠️ 本次上传将整表覆盖云端「沃尔玛目标」，共 ' + rows.length + ' 条。\n\n覆盖后预测工作台中陈雨微名下的 1月发货目标会按新值显示（四键精确匹配）。确定继续吗？');
+      if (!ok) { if (st) st.textContent = '已取消'; return; }
+      await Store.setData('walmart', rows);
+      Store.addHistory({ user: '管理员', role: 'admin', action: '上传沃尔玛目标', detail: rows.length + ' 条（' + file.name + '）' });
+      this.updateDataStatus();
+      try { if (typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); } catch (e) {}
+      showToast('✓ 沃尔玛目标已上传并同步云端（' + rows.length + ' 条）', 'success');
+      this.openWalmartModal();
+    } catch (err) {
+      const msg = (err && (err.message || JSON.stringify(err))) || '未知错误';
+      debugLog('[handleWalmartUpload] ' + msg);
+      if (st) { st.textContent = '上传失败：' + msg; st.style.color = 'var(--danger)'; }
+      showToast('上传失败：' + msg, 'error');
+    }
+  },
+  clearWalmart() {
+    const rows = Store.getData('walmart') || [];
+    if (!rows.length) { showToast('当前没有沃尔玛目标数据', 'error'); return; }
+    if (!confirm('⚠️ 确定清空云端「沃尔玛目标」全部 ' + rows.length + ' 条？\n\n清空后陈雨微名下的 1月发货目标将恢复为 6平台表的值。')) return;
+    Store.setData('walmart', []).then(() => {
+      Store.addHistory({ user: '管理员', role: 'admin', action: '清空沃尔玛目标', detail: '清除 ' + rows.length + ' 条' });
+      this.updateDataStatus();
+      try { if (typeof refreshCurrentScreen === 'function') refreshCurrentScreen(); } catch (e) {}
+      showToast('已清空沃尔玛目标', 'success');
+      this.openWalmartModal();
+    }).catch(err => {
+      const detail = (err && (err.message || JSON.stringify(err))) || '未知错误';
+      debugLog('[clearWalmart] ' + detail);
+      showToast('清空失败：' + detail, 'error');
+    });
+  },
+
   // v310：管理员「年底备货量」窗口——上传 Excel 独立云端表，预测看板「公式建议」的扣减项
   openYearEndQtyModal() {
     const rows = Store.getData('year_end_qty') || [];
@@ -5896,7 +6050,7 @@ const AdminUI = {
   renderUploadSummary() {
     const types = [
       { key: 'sales', label: '销量库存大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
-      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'delivery', label: '发货交付明细' },
+      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'walmart', label: '沃尔玛目标' }, { key: 'delivery', label: '发货交付明细' },
       // v340：只保留有上传卡片的表（去掉页面已无上传入口的 供应商库存 cancel / 需补订单 replenish）
       { key: 'supplier', label: '供应商追踪' },
       { key: 'goods', label: '货品表' },
@@ -5910,7 +6064,7 @@ const AdminUI = {
   },
 
   updateDataStatus() {
-    const total = ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
+    const total = ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'walmart', 'delivery', 'supplier', 'cancel', 'replenish', 'goods', 'whitelist'].reduce((s, t) => s + Store.getData(t).length, 0);
     const lastUpd = Store.getLastUpdateText();
     const el = $('#admin-data-status');
     if (el) el.innerHTML = `共 <strong>${total}</strong> 条　|　<span style="color:var(--text-muted)">最后更新: ${lastUpd}</span>`;
@@ -5922,7 +6076,7 @@ const AdminUI = {
     const u = Store.getUpdateTimes();
     const types = [
       { key: 'sales', label: '销量大表' }, { key: 'ops_detail', label: '运营看板明细' }, { key: 'est_sales', label: '预估销量' }, { key: 'ns_stock', label: 'NS库存差异' },
-      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'delivery', label: '发货交付' },
+      { key: 'forecast', label: '预测主表' }, { key: 'platform6', label: '6平台表' }, { key: 'year_end_qty', label: '年底备货量' }, { key: 'walmart', label: '沃尔玛目标' }, { key: 'delivery', label: '发货交付' },
       // v340：只保留有上传卡片的表（去掉 供应商库存 / 需补订单）
       { key: 'supplier', label: '供应商追踪' },
       { key: 'goods', label: '货品表' },
@@ -6190,7 +6344,7 @@ const AdminUI = {
     this.renderHistory();
     this.updateDataStatus();
     this.renderUploadSummary();
-    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist'].forEach(t => {
+    ['sales', 'ops_detail', 'est_sales', 'ns_stock', 'forecast', 'platform6', 'year_end_qty', 'walmart', 'delivery', 'supplier', 'cancel', 'replenish', 'whitelist'].forEach(t => {
       const el = $('#status-' + t);
       if (el) { el.textContent = ''; el.className = 'upload-status'; }
     });
