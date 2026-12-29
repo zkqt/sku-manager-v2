@@ -9279,6 +9279,44 @@ const FC_NUM_FIELDS = new Set([
 ]);
 function fcIsNumField(f) { return FC_NUM_FIELDS.has(f); }
 
+// ===== v365 单击单元格十字高亮（同行 + 同列，柔和淡色半透明）=====
+const FcCrossHighlight = {
+  cell: null,
+  clear() {
+    if (!this.cell) return;
+    const tbl = this.cell.closest('table');
+    if (tbl) tbl.querySelectorAll('td.fc-cross-line, td.fc-cross-active').forEach(td => td.classList.remove('fc-cross-line', 'fc-cross-active'));
+    this.cell = null;
+  },
+  onClick(e) {
+    const td = e.target.closest('td');
+    if (!td || !td.closest('table.forecast-table') || !td.parentElement || !td.parentElement.parentElement
+        || td.parentElement.parentElement.tagName !== 'TBODY' || e.target.closest('button')) {
+      this.clear();
+      return;
+    }
+    this.highlight(td);
+  },
+  highlight(td) {
+    const tr = td.parentElement, tbody = tr && tr.parentElement;
+    if (!tbody || tbody.tagName !== 'TBODY') return;
+    this.clear();
+    const ci = Array.from(tr.cells).indexOf(td);
+    if (ci < 0) return;
+    const rows = tbody.rows;
+    for (let i = 0; i < rows.length; i++) {
+      const c = rows[i].cells[ci];
+      if (c && c !== td) c.classList.add('fc-cross-line');
+    }
+    for (let j = 0; j < tr.cells.length; j++) {
+      const c = tr.cells[j];
+      if (c && c !== td) c.classList.add('fc-cross-line');
+    }
+    td.classList.add('fc-cross-active');
+    this.cell = td;
+  }
+};
+
 // ===== v297 Excel 式框选数字求和 =====
 // 在带 data-fcnum 的单元格上按住鼠标拖出矩形，选中格高亮，右下角实时显示 求和/计数/平均值。
 // 单击（未拖动）不拦截，仍走原单元格编辑；拖动才进入框选模式。
@@ -9405,7 +9443,7 @@ const FcRangeSum = {
     if (!this.selecting || !this.startPt) return;
     const dx = e.clientX - this.startPt.x, dy = e.clientY - this.startPt.y;
     if (!this.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return; // v298：阈值降到2px，弹窗小格拖选更灵敏
-    if (!this.moved) { this.moved = true; document.body.classList.add('fc-range-selecting'); }
+    if (!this.moved) { this.moved = true; document.body.classList.add('fc-range-selecting'); FcCrossHighlight.clear(); }
     this.paint(this.startPt.x, this.startPt.y, e.clientX, e.clientY);
   },
 
@@ -9435,11 +9473,14 @@ document.addEventListener('mouseup', () => FcRangeSum.onUp());
 document.addEventListener('click', (e) => {
   // v304：拖选松手带出的那次 click 不清选区/求和浮层
   if (FcRangeSum.suppressClick) return;
+  // v365：单击预测表数据单元格 → 十字方向淡色高亮；点表外或按钮时清除
+  FcCrossHighlight.onClick(e);
   // 点击非数字单元格、非求和浮层时清除框选
   if (!e.target.closest('[data-fcnum]') && !e.target.closest('#fc-range-sumbar')) {
     FcRangeSum.clearSelection(); FcRangeSum.hideBar();
   }
 }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && typeof FcCrossHighlight !== 'undefined') FcCrossHighlight.clear(); });
 
 // Excel 日期序列号（如 46568）转短日期 yyyy-mm-dd；已是日期文本则原样返回。
 function fcShortDate(v) {
@@ -10116,6 +10157,7 @@ const ForecastUI = {
     if (!wrap) return;
     // v323：表格重绘会清掉 .fc-range-sel 高亮，同步隐藏旧求和浮层，避免残留数值与新选区不符
     if (typeof FcRangeSum !== 'undefined') { FcRangeSum.clearSelection(); FcRangeSum.hideBar(); }
+    if (typeof FcCrossHighlight !== 'undefined') FcCrossHighlight.clear();
     const data = this.getData();
     this.filteredData = data;
     this.currentPage = Math.min(this.currentPage, Math.max(0, Math.ceil(data.length / PAGE_SIZE) - 1));
