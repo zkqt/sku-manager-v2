@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v367';
+const APP_CODE_VERSION = '20261228v368';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -10486,8 +10486,8 @@ const ForecastUI = {
       ${fcHistTrendSvg(row, ch1Others)}
       ${histHtml}
       <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销×0.6+正常库存月销×0.4</p>
-      <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">断货日期=6平台表上传日+floor(可售天数)；可售天数=(海外仓总库存(T-2)+在途(T-2))/(公司级别销量/30)</p>
-      <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">上架日期=可售天数&lt;30 ? 上传日+60 : 断货日期（用于剩余年底备货量公式，与运营看板明细的预计断货日期口径不同）</p>
+      <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">断货日期=当天+可售天数；可售天数=(海外仓总库存+在途)/公司级日销；公司级日销=公司级别销量/30</p>
+      <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">上架日期=可售天数&lt;30 ? 当天+60 : 断货日期</p>
       ${othHtml}`;
     Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
   },
