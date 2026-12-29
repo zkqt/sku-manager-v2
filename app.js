@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v369';
+const APP_CODE_VERSION = '20261228v370';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -9674,6 +9674,26 @@ function fcPredictDefaults(row, coefInfo) {
 }
 
 // v297：删除 5 个发货月列（2611/2612/2701/2702/2703-发货，用户已在看板移除）；平台/渠道加入多选筛选。
+// ===== v370：断点自适应 =====
+// 屏幕越窄，预测表列 min-width 下限按系数压缩（数字列/月份列可明显变窄）；
+// 跨断点 resize 时由 init 注册的 resize 监听触发重渲染（见 ForecastUI._onResize）。
+function fcDenseBucket() {
+  const w = (typeof window !== 'undefined' && window.innerWidth) || 1400;
+  if (w <= 560) return 'xs';
+  if (w <= 820) return 'sm';
+  if (w <= 1100) return 'md';
+  if (w <= 1400) return 'lg';
+  return 'xl';
+}
+function fcDenseFactor() {
+  switch (fcDenseBucket()) {
+    case 'xs': return 0.70;
+    case 'sm': return 0.74;
+    case 'md': return 0.80;
+    case 'lg': return 0.88;
+    default: return 1;
+  }
+}
 // v302：平台/渠道解冻（不 sticky）；渠道SKU/运营负责人保留 freeze；2701–2712 标 month（仅全部列视图冻结）
 const FORECAST_COLS_CORE = [
   { f: 'platform', l: '平台', filter: 'multi', filterKey: 'platform' },
@@ -9911,8 +9931,18 @@ const ForecastUI = {
     this.currentPage = 0; this.editing = null;
     this._applyReadOnlyUi();
     this.renderLastUpdate();
-    // v302：窗口尺寸变化时重算冻结列偏移
-    if (!this._onResize) { this._onResize = () => { if (this.userName) this.applyFrozenOffsets(); }; window.addEventListener('resize', this._onResize); }
+    // v302：窗口尺寸变化时重算冻结列偏移；v370：跨断点（列宽系数变化）时整表重绘
+    this._vpBucket = fcDenseBucket();
+    if (!this._onResize) {
+      this._onResize = () => {
+        if (!this.userName) return;
+        const b = fcDenseBucket();
+        if (this._vpBucket && b !== this._vpBucket) { this._vpBucket = b; this.renderTable(); return; }
+        this._vpBucket = b;
+        this.applyFrozenOffsets();
+      };
+      window.addEventListener('resize', this._onResize);
+    }
     // v342：旧版在线修改（主表行里的 _edited）先一次性迁成各人 fcedit_*，迁完再首帧渲染，避免闪一下旧值
     const doRender = () => requestAnimationFrame(() => this.renderTable());
     try {
@@ -10182,6 +10212,10 @@ const ForecastUI = {
     }
     // v302：冻结列 = 操作（固定最左）+ 渠道SKU/运营负责人 + 全部列视图的 2701–2712；平台/渠道不冻结
     const isFrozen = (c) => !!(c.freeze || (this.viewMode === 'all' && c.month));
+    // v370：按视口宽度压缩列 min-width 下限（宽屏系数 1，与原值一致；窄屏数字列/月份列变窄）
+    const dense = fcDenseFactor();
+    const dw = (v, floor) => Math.max(floor || 48, Math.round(v * dense));
+    const opMinW = dw(86, 84);
 
     // 模式按钮状态
     const coreBtn = $('#forecast-mode-core'), allBtn = $('#forecast-mode-all');
@@ -10192,7 +10226,7 @@ const ForecastUI = {
     // 方便单独点某一列的 ▼ 清掉该列筛选，而不必「清除所有筛选」
     let html = '<div class="table-scroll"><table class="forecast-table data-table"><thead><tr>';
     // v302：操作列冻结在最左；v318：全员只读账号不显示操作列（禁止打开可填入的预测工具）
-    if (!this.isReadOnly) html += '<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:86px;z-index:13">操作</th>';
+    if (!this.isReadOnly) html += `<th class="frozen frozen-corner fc-op-col" style="left:0;min-width:${opMinW}px;z-index:13">操作</th>`;
     cols.forEach((c) => {
       const clsList = [];
       if (isFrozen(c)) clsList.push('frozen');
@@ -10200,7 +10234,7 @@ const ForecastUI = {
       if (c.narrow) clsList.push('fc-narrow');
       if (c.groupCollapsed) clsList.push('fc-group-head');
       if (c.group === 'ship' && c.f === 'waitContainer') clsList.push('fc-group-start');
-      const st = [`min-width:${c.minW || (c.groupCollapsed ? 104 : (c.edit ? 74 : 90))}px`];
+      const st = [`min-width:${dw(c.minW || (c.groupCollapsed ? 104 : (c.edit ? 74 : 90)))}px`];
       if (isFrozen(c)) st.push('z-index:11'); // v304：高于普通表头（z-index:10），滚动时冻结列名不被盖
       const attr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''} style="${st.join(';')}"`;
       const cls = c.edit ? 'fc-edit' : (c.hist ? 'fc-hist' : '');
@@ -10225,7 +10259,7 @@ const ForecastUI = {
       const key = row._key != null ? row._key : forecastKey(row);
       const keyJs = escapeJsString(key);
       html += '<tr>';
-      if (!this.isReadOnly) html += `<td class="frozen frozen-corner fc-op-col" style="left:0"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
+      if (!this.isReadOnly) html += `<td class="frozen frozen-corner fc-op-col" style="left:0;min-width:${opMinW}px"><button type="button" class="btn-sm fc-predict-btn" onclick="ForecastUI.openPredictTool('${keyJs}')" title="打开预测工具">🔮 预测</button></td>`;
       cols.forEach((c) => {
         if (c.groupCollapsed) {
           html += `<td class="fc-group-collapsed" title="7 列已收起，点表头 ＋ 展开">—</td>`;
@@ -10241,7 +10275,7 @@ const ForecastUI = {
         const isNumCell = fcIsNumField(c.f) && rawVal !== '' && rawVal != null && !isNaN(parseFloat(String(rawVal)));
         if (isNumCell) clsList.push('fc-range-cell');
         const st = [];
-        if (isFrozen(c)) st.push(`min-width:${c.edit ? 74 : 90}px`, 'z-index:8');
+        if (isFrozen(c)) st.push(`min-width:${dw(c.edit ? 74 : 90)}px`, 'z-index:8');
         const tdAttr = `${clsList.length ? ` class="${clsList.join(' ')}"` : ''}${st.length ? ` style="${st.join(';')}"` : ''}${isNumCell ? ` data-fcnum="${escapeHtml(String(rawVal))}"` : ''}`;
         if (c.click === 'sku') {
           // v338：标签小字竖排叠放在 SKU 左侧（标签在 SKU 前面）
@@ -10454,7 +10488,7 @@ const ForecastUI = {
     const sixHtml = attrs.map(([l, v]) => `<div class="fc-detail-item"><label>${l}</label><span>${fieldVal(v)}</span></div>`).join('');
     // v297：历史格加 data-fcnum，容器加 fc-hist-grid，支持框选求和
     // v332：改为 25 年一行、26 年一行（12 列 × 2 行）
-    const histHtml = `<div class="fc-hist-grid" style="display:grid;grid-template-columns:repeat(12,1fr);gap:6px;font-size:12px">` +
+    const histHtml = `<div class="fc-hist-grid">` +
       hist.map(([m, v]) => {
         const num = (v !== '' && v != null && !isNaN(parseFloat(String(v)))) ? ` data-fcnum="${escapeHtml(String(v))}"` : '';
         return `<div class="fc-detail-item"><label>${m}</label><span${num}>${fieldVal(v)}</span></div>`;
@@ -10463,7 +10497,7 @@ const ForecastUI = {
     const othMonths = FUTURE_MONTHS.slice(0, 7);
     const othHtml = ch1Others.length
       ? `<h4 style="margin:16px 0 8px;font-size:14px">渠道1 · 其他平台在线预估</h4>
-        <table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营负责人</th>${othMonths.map(m => `<th style="text-align:right">${m}</th>`).join('')}</tr></thead><tbody>` +
+        <div class="fc-oth-wrap"><table class="fc-oth-tbl"><thead><tr><th>平台</th><th>运营负责人</th>${othMonths.map(m => `<th style="text-align:right">${m}</th>`).join('')}</tr></thead><tbody>` +
         ch1Others.map(g => `<tr><td>${escapeHtml(g.platform || '-')}</td><td>${escapeHtml(g.opManager || '-')}</td>` +
           // v344：数字格加 data-fcnum，支持像主表一样框选后右下角求和（去掉 v342 的底部合计行）
           othMonths.map(m => {
@@ -10471,7 +10505,7 @@ const ForecastUI = {
             const num = v == null ? 0 : (Math.round(v * 10) / 10);
             return `<td data-fcnum="${num}" style="text-align:right;font-variant-numeric:tabular-nums">${num}</td>`;
           }).join('') + `</tr>`).join('') +
-        `</tbody></table>`
+        `</tbody></table></div>`
       : '';
     const body = `
       <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
@@ -10481,7 +10515,7 @@ const ForecastUI = {
         ${row._origOpManager ? `<span style="color:var(--text-muted);font-size:11px;margin-left:10px">上一个预估运营：${escapeHtml(row._origOpManager)}</span>` : ''}
       </div>
       <h4 style="margin:0 0 10px;font-size:14px">关键属性</h4>
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px">${sixHtml}</div>
+      <div class="fc-attr-grid">${sixHtml}</div>
       <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12 · 在线实时预估</h4>
       ${fcHistTrendSvg(row, ch1Others)}
       ${histHtml}
