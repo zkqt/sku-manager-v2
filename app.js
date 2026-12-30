@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v377';
+const APP_CODE_VERSION = '20261228v378';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3022,7 +3022,7 @@ const ExcelParser = {
         country: get(['国家']),
         stockoutDate: get(['预计断货日期']),
         nextBatchDate: get(['最近批次预计到货日期']),
-        nextBatchQty: get(['最近批次数量']),
+        nextBatchQty: get(['最近批次数量', '最近批次上架数量']), // v378：兼容看板口径列名
         stockHealthStatus: get(['库存健康状态']),
       };
     });
@@ -3837,7 +3837,7 @@ function fcBuildEditsIndex() {
 }
 let _fcRowsCache = null;
 function buildForecastRows() {
-  // v345：14629 行 × 48 列的完整重建只需在依赖数据真正变化时做一次，
+  // v345：14629 行的完整重建（v345 引入，列数随版本增长）只需在依赖数据真正变化时做一次，
   // 翻页/筛选/弹窗/自动刷新时的重复调用直接命中缓存（40 人同时在线显著降低前端 CPU）
   const ver = Store._fcVersion || 0;
   if (_fcRowsCache && _fcRowsCache.ver === ver) return _fcRowsCache.rows;
@@ -3861,14 +3861,21 @@ function buildForecastRows() {
     }
   });
   // v310/v316：管理员上传的年底备货量（六键 → 渠道+SKU → 唯一SKU 逐级匹配）
-  // v335/v338/v339：运营看板明细（ops_detail）的「最近批次预计到货日期」—— 看板「最近批次上架日期」列用
-  // v339：严格 5 键（渠道SKU+渠道+是否FBA+是否组合+国家）全部一致才匹配，缺一项都算不匹配（不退回 4 键、不取 6 平台表）
+  // v335/v338/v339/v378：运营看板明细（ops_detail）的「最近批次预计到货日期 / 最近批次数量」
+  // —— 看板「最近批次上架日期 / 最近批次上架数量」两列用；严格 5 键（渠道SKU+渠道+是否FBA+是否组合+国家）
+  // v339：全部一致才匹配，缺一项都算不匹配（不退回 4 键、不取 6 平台表）
+  // v378：同 5 键多行时日期/数量各取首个非空值，避免数量-only 行抢占索引导致原日期匹配回归
   const opsMap5 = new Map();
   (Store.getData('ops_detail') || []).forEach(r => {
     const d = String(r.nextBatchDate || '').trim();
-    if (!d) return;
+    const q = String(r.nextBatchQty == null ? '' : r.nextBatchQty).trim();
+    if (!d && !q) return;
     const k5 = fcFiveKey(r);
-    if (k5 && !opsMap5.has(k5)) opsMap5.set(k5, d);
+    if (!k5) return;
+    const rec = opsMap5.get(k5) || { date: '', qty: '' };
+    if (!rec.date && d) rec.date = d;
+    if (!rec.qty && q) rec.qty = q;
+    opsMap5.set(k5, rec);
   });
   const yeIdx = fcYearEndQtyIndex(Store.getData('year_end_qty') || []);
   // v364：沃尔玛目标——四键（渠道+渠道SKU+FBA+组合）精确索引，只作用于陈雨微名下预测行
@@ -3929,11 +3936,14 @@ function buildForecastRows() {
     // v332：海外仓可售天数（只用海外仓总库存算，不含在途）
     merged.fcOverseasDays = (fc.overseasDays != null && isFinite(fc.overseasDays)) ? Math.round(fc.overseasDays * 10) / 10 : '';
     merged.fcStockoutDate = fc.stockoutDateStr || '';
-    // v332/v335：断货日期=公式算出的 fcStockoutDate（列定义直接用该字段）；最近批次上架日期=运营看板明细「最近批次预计到货日期」，按 4 键匹配，缺则回退 6 平台表
+    // v332/v335/v378：断货日期=公式算出的 fcStockoutDate（列定义直接用该字段）；
+    // 最近批次上架日期/数量 = 运营看板明细「最近批次预计到货日期 / 最近批次数量」，严格 5 键匹配，未匹配留空（显示 -）
     const k4 = fcFourKey(r);
     const p4 = p6Map4.get(k4) || {};
     merged.p6StockoutDate = p4.p6StockoutDate || p.p6StockoutDate || '';
-    merged.p6OnShelfDate = opsMap5.get(fcFiveKey(r)) || '';
+    const ops5 = opsMap5.get(fcFiveKey(r)) || {};
+    merged.p6OnShelfDate = ops5.date || '';
+    merged.p6OnShelfQty = ops5.qty || '';
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
     const idx = out.length;
@@ -9297,7 +9307,7 @@ const FC_NUM_FIELDS = new Set([
   'augTarget', 'waitContainer', 'loading', 'waitShip', 'shipped', 'deliveryQty', 'remainingDelivery',
   'logisticsPending', 'nextMonthTarget', 'productionCycle', 'moq', 'boxSpec',
   'cumulativeProfit', 'realProfit', 'forecastProfit', 'domesticOrder', 'afterSalesRate', 'fcYearEndQty', 'fcFormulaSuggest',
-  'fcOverseasDays', 'fcAvailableDays', 'aged180Stock',
+  'fcOverseasDays', 'fcAvailableDays', 'aged180Stock', 'p6OnShelfQty', // v378：上架数量支持框选求和
   ...FUTURE_MONTHS.map(m => 'p' + m),
   ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m),
 ]);
@@ -9613,6 +9623,7 @@ function fcNegativeProfit(row) {
 // 预测单元格显示值：覆盖时间节点转短日期；利润率/售后率转百分比
 function fcCellDisplay(f, val) {
   if (f === 'p6OnShelfDate') return fcShortDate(val) || '-'; // v339：5 键未匹配上填 -
+  if (f === 'p6OnShelfQty') return (val === '' || val == null) ? '-' : val; // v378：5 键未匹配上填 -
   if (f === 'coverNode' || f === 'p6StockoutDate') return fcShortDate(val);
   if (FC_PCT_FIELDS.has(f)) return fcPct(val);
   return val;
@@ -9748,13 +9759,15 @@ const FORECAST_COLS_ALL = [
   { f: 'domesticStock', l: '国内实仓库存(T)' },
   // v328：列名「采购订单」= 未收订单 + 待审批订单（v322 起紧跟国内实仓库存）
   { f: 'domesticOrder', l: '采购订单' },
-  // v332：采购订单后依次加可售天数（海外仓 / 海外仓+在途）→ 库龄大于180库存 → 断货日期 → 最近批次上架日期
-  // v363：两列加数字筛选
+  // v378：采购订单后依次加可售天数（海外仓 / 海外仓+在途）→ 库龄大于180库存
+  // → 最近批次上架数量 → 最近批次上架日期 → 断货日期（两列从断货日期后挪到其前面）
+  // v363：可售天数两列加数字筛选
   { f: 'fcOverseasDays', l: '海外仓可售天数', compact: true, filter: 'numeric', filterKey: 'overseas-days' },
   { f: 'fcAvailableDays', l: '海外仓+在途可售天数', compact: true, filter: 'numeric', filterKey: 'available-days' },
   { f: 'aged180Stock', l: '库龄大于180库存(T-2)' },
-  { f: 'fcStockoutDate', l: '断货日期', filter: 'numeric', filterKey: 'stockout-date', filterType: 'date' },
+  { f: 'p6OnShelfQty', l: '最近批次上架数量', compact: true, filter: 'numeric', filterKey: 'on-shelf-qty' },
   { f: 'p6OnShelfDate', l: '最近批次上架日期', filter: 'numeric', filterKey: 'on-shelf-date', filterType: 'date' },
+  { f: 'fcStockoutDate', l: '断货日期', filter: 'numeric', filterKey: 'stockout-date', filterType: 'date' },
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v346：以 6平台表为准
   { f: 'augTarget', l: MONTH_NOW + '发货目标(T-2)' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）
@@ -10320,7 +10333,7 @@ const ForecastUI = {
       html += '</tr>';
     });
     html += '</tbody></table></div>';
-    // 空提示放在表格外（不随横向滚动），否则 colspan 跨 48 列时文字会落在视口外看不见
+    // 空提示放在表格外（不随横向滚动），否则 colspan 跨全部列时文字会落在视口外看不见
     if (!pageData.length) html += `<div class="fc-empty-bar">暂无符合条件的数据 · 可点表头 ▼ 单独清除某一列筛选</div>`;
     // v308：保留横向/纵向滚动位置（点分组 ＋/－ 展开收起时不再跳回最左，编辑/筛选重渲染也不跳）
     setTableHTML(wrap, html);
@@ -10834,6 +10847,8 @@ const FORECAST_NUM_FILTERS = [
   // v351/v352：断货日期、最近批次上架日期区间筛选（晚于/早于/等于/介于，yyyy-mm-dd）
   { col: 'stockout-date', prop: 'stockoutDateFilter', field: 'fcStockoutDate', type: 'date' },
   { col: 'on-shelf-date', prop: 'onShelfDateFilter', field: 'p6OnShelfDate', type: 'date' },
+  // v378：最近批次上架数量数字筛选
+  { col: 'on-shelf-qty', prop: 'onShelfQtyFilter', field: 'p6OnShelfQty' },
   // v363：海外仓可售天数 / 海外仓+在途可售天数（buildForecastRows 计算值，数值筛选）
   { col: 'overseas-days', prop: 'overseasDaysFilter', field: 'fcOverseasDays' },
   { col: 'available-days', prop: 'availableDaysFilter', field: 'fcAvailableDays' },
