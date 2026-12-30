@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v371';
+const APP_CODE_VERSION = '20261228v372';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3667,7 +3667,14 @@ function fcForecastSumOf(row, uploadDate) {
   const onShelfDate = availableDays < 30 ? fcAddDays(uploadDate, 60) : stockoutDate;
   let forecastSum = 0;
   const endIdx = FUTURE_MONTHS.indexOf('2707');
-  if (stockoutDate >= onShelfDate) {
+  // v372：预测窗口终点 = 2707 月末。断货日晚于该日时，整段预测期已被现有库存覆盖，
+  // 不应再把 2701–2707 全额当作加单需求（修复「断货日在 28 年、却仍全额加单」的漏洞）
+  const ymEnd = FUTURE_MONTHS[endIdx]; // '2707'
+  const endY = 2000 + parseInt(ymEnd.slice(0, 2), 10), endM = parseInt(ymEnd.slice(2), 10);
+  const windowEnd = new Date(endY, endM, 0, 23, 59, 59); // 2707 当月最后一天
+  if (stockoutDate > windowEnd) {
+    // forecastSum 保持 0 → raw = -年底备货量，按负数分支给「暂缓/分批发」
+  } else if (stockoutDate >= onShelfDate) {
     for (let i = 0; i <= endIdx; i++) {
       const v = fcNum(row['p' + FUTURE_MONTHS[i]]);
       if (!isNaN(v)) forecastSum += v;
