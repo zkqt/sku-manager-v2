@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v375';
+const APP_CODE_VERSION = '20261228v376';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3691,7 +3691,9 @@ function fcForecastSumOf(row, uploadDate) {
       forecastSum += (i === startIdx) ? v / daysInMonth * remainDays : v;
     }
   }
-  return { valid: true, forecastSum, companySales, stockQty, availableDays, overseasDays, stockout,
+  // v376：overdue = 断货日超 2707 月末（预测窗口被库存覆盖、求和清零），供暂缓分支区分口径
+  const overdue = stockoutDate > windowEnd;
+  return { valid: true, forecastSum, companySales, stockQty, availableDays, overseasDays, stockout, overdue,
     stockoutDate, onShelfDate, stockoutDateStr: fcDateStr(stockoutDate) };
 }
 // v374：现有库存扣减项 = 海外仓总库存(T-2) + 在途(T-2)（按用户口径去掉国内实仓库存）
@@ -3700,9 +3702,10 @@ function fcStockDeduct(row) {
   return (isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it);
 }
 // v329：原始加单量 → 建议数量与备注（含「已断货不缓发，改分批发」例外）
-// v375：暂缓分支的「暂缓量」= −年底备货量（用户口径：暂缓只针对要备的货，既有库存不算进暂缓量）；
-//       加单 / 分批发两分支不动。第 5 参数缺省时回退旧行为 fcRoundHalf(raw)，兼容历史调用。
-function fcApplyOrderNote(raw, moq, box, stockout, yearEndQty) {
+// v376：暂缓分支分流——仅「断货日超 2707（overdue）」时暂缓量 = −年底备货量；
+//       2707 及以前的暂缓量仍按具体公式 raw 四舍五入（v312 口径）。加单 / 分批发两分支不动。
+//       第 5/6 参数缺省时回退旧行为 fcRoundHalf(raw)，兼容历史调用。
+function fcApplyOrderNote(raw, moq, box, stockout, yearEndQty, overdue) {
   const moqV = (!isNaN(moq) && moq > 0) ? moq : 0;
   const boxV = (!isNaN(box) && box > 0) ? box : 0;
   let suggest = raw, note = '';
@@ -3712,9 +3715,9 @@ function fcApplyOrderNote(raw, moq, box, stockout, yearEndQty) {
       suggest = 0;
       note = '分批发';
     } else {
-      // v375：暂缓量 = −年底备货量；无备货量参数则回退 v312 的 fcRoundHalf(raw)
+      // v376：超2707 → 暂缓量 = −年底备货量；否则仍按 raw 公式算的量
       const q = fcNum(yearEndQty);
-      suggest = (isNaN(q) ? fcRoundHalf(raw) : fcRoundHalf(-q));
+      suggest = (overdue && !isNaN(q)) ? fcRoundHalf(-q) : fcRoundHalf(raw);
       note = '暂缓，有呆滞风险';
     }
   } else if (raw > 0) {
@@ -3742,7 +3745,7 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
   // v374：raw = 预估求和 − (海外仓总库存+在途) − 年底备货量
   const deduct = fcStockDeduct(row);
   const raw = Math.round((s.forecastSum - deduct - (isNaN(qty) ? 0 : qty)) * 10) / 10;
-  const res = fcApplyOrderNote(raw, fcNum(row.moq), fcNum(row.boxSpec), s.stockout, (isNaN(qty) ? 0 : qty));
+  const res = fcApplyOrderNote(raw, fcNum(row.moq), fcNum(row.boxSpec), s.stockout, (isNaN(qty) ? 0 : qty), s.overdue);
   return { ...res, availableDays: s.availableDays, overseasDays: s.overseasDays, stockoutDate: s.stockoutDate,
     onShelfDate: s.onShelfDate, stockoutDateStr: s.stockoutDateStr, forecastSum: s.forecastSum, raw, stockout: s.stockout, deduct };
 }
@@ -3946,10 +3949,10 @@ function buildForecastRows() {
   ch1Groups.forEach(items => {
     const platforms = new Set(items.map(it => normalizeText(String(it.row.platform || ''))));
     if (items.length < 2 || platforms.size < 2) return; // 单平台无需跨平台合并
-    let sum = 0, anyValid = false, stockoutAny = false, moq = NaN, box = NaN;
+    let sum = 0, anyValid = false, stockoutAny = false, moq = NaN, box = NaN, allOverdue = true;
     items.forEach(({ row }) => {
       const s = fcForecastSumOf(row, uploadDate);
-      if (s.valid) { anyValid = true; sum += s.forecastSum; if (s.stockout) stockoutAny = true; }
+      if (s.valid) { anyValid = true; sum += s.forecastSum; if (s.stockout) stockoutAny = true; if (!s.overdue) allOverdue = false; }
       if (isNaN(moq)) { const m = fcNum(row.moq); if (!isNaN(m) && m > 0) moq = m; }
       if (isNaN(box)) { const b = fcNum(row.boxSpec); if (!isNaN(b) && b > 0) box = b; }
     });
@@ -3958,7 +3961,7 @@ function buildForecastRows() {
     // v373：跨平台合并时，库存扣减同样按各行累加，与多平台预估求和/总备货量口径一致
     const deduct = items.reduce((acc, { row }) => acc + fcStockDeduct(row), 0);
     const raw = Math.round((sum - deduct - yeQty) * 10) / 10;
-    const res = fcApplyOrderNote(raw, moq, box, stockoutAny, yeQty);
+    const res = fcApplyOrderNote(raw, moq, box, stockoutAny, yeQty, allOverdue);
     const note = res.note ? res.note + '（全平台）' : '';
     items.forEach(({ idx }) => {
       out[idx].fcFormulaSuggest = res.suggest;
