@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v370';
+const APP_CODE_VERSION = '20261228v371';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -11422,6 +11422,10 @@ function bootstrap() {
     if (e.target.closest('.col-filter-btn') || e.target.closest('.excel-filter-panel')) return;
     $$('.excel-filter-panel').forEach(p => p.style.display = 'none');
   });
+  // v371：发货明细卡片标题跟随系统月份（当月整体交付明细），不再写死 12 月
+  const deliveryCardTitle = $('#delivery-card-title');
+  if (deliveryCardTitle) deliveryCardTitle.textContent = MONTH_NOW + '整体交付明细';
+
   setupTabs();
   AdminUI.renderPersonnel();
   AdminUI.renderHistory();
