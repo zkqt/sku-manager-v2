@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v376';
+const APP_CODE_VERSION = '20261228v377';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3718,7 +3718,8 @@ function fcApplyOrderNote(raw, moq, box, stockout, yearEndQty, overdue) {
       // v376：超2707 → 暂缓量 = −年底备货量；否则仍按 raw 公式算的量
       const q = fcNum(yearEndQty);
       suggest = (overdue && !isNaN(q)) ? fcRoundHalf(-q) : fcRoundHalf(raw);
-      note = '暂缓，有呆滞风险';
+      // v377：建议为 0 时不写「暂缓」，直接显示「有呆滞风险」（负数才带「暂缓，」）
+      note = suggest === 0 ? '有呆滞风险' : '暂缓，有呆滞风险';
     }
   } else if (raw > 0) {
     if (moqV > 0 && raw < moqV * 0.5) {
