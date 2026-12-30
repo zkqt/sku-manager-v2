@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v373';
+const APP_CODE_VERSION = '20261228v374';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3621,7 +3621,7 @@ function aggregateForecastRows(rows) {
 // 公司级别销量 = 加权月销(T-2)*0.6 + 正常库存月销(T)*0.4（与 SKU 详情弹窗同口径）
 // 断货日期 = 上传6平台表日期 + 可售天数；上架日期 = 可售天数<30 ? 上传日期+60 : 断货日期
 // 断货日期在上架日期之后(含相等)：求和 2701–2707；否则从上架日期所在月开始、首月按剩余天数折算，求和到 2707
-// v373：公式建议(原始加单量 raw) = 该和 - (海外仓总库存(T-2) + 在途(T-2)) - 国内实仓库存(T) - 管理员上传的年底备货量；
+// v374：公式建议(原始加单量 raw) = 该和 - (海外仓总库存(T-2) + 在途(T-2)) - 管理员上传的年底备货量；
 // 正数 => 按起订量/箱规取最小可行加单量，负数 => 暂缓，有呆滞风险
 // v311/v312/v313 加单取整（用户口径）：①原始加单量 < 起订量×50% => 不加单（保留原始正数建议，备注「不加单（低于起订量）」）
 // ②否则目标 = max(原始加单量, 起订量)，先按箱规向下取整避免加多；但起订量是最优级别（硬门槛），
@@ -3694,10 +3694,10 @@ function fcForecastSumOf(row, uploadDate) {
   return { valid: true, forecastSum, companySales, stockQty, availableDays, overseasDays, stockout,
     stockoutDate, onShelfDate, stockoutDateStr: fcDateStr(stockoutDate) };
 }
-// v373：现有库存扣减项 = 海外仓总库存(T-2) + 在途(T-2) + 国内实仓库存(T)
+// v374：现有库存扣减项 = 海外仓总库存(T-2) + 在途(T-2)（按用户口径去掉国内实仓库存）
 function fcStockDeduct(row) {
-  const ov = fcNum(row.overseasTotal), it = fcNum(row.inTransit), ds = fcNum(row.domesticStock);
-  return (isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it) + (isNaN(ds) ? 0 : ds);
+  const ov = fcNum(row.overseasTotal), it = fcNum(row.inTransit);
+  return (isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it);
 }
 // v329：原始加单量 → 建议数量与备注（含「已断货不缓发，改分批发」例外）
 function fcApplyOrderNote(raw, moq, box, stockout) {
@@ -3736,7 +3736,7 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
   const s = fcForecastSumOf(row, uploadDate);
   if (!s.valid) return { suggest: '', note: '' };
   const qty = fcNum(yearEndQty);
-  // v373：raw = 预估求和 − (海外仓总库存+在途+国内实仓库存) − 年底备货量
+  // v374：raw = 预估求和 − (海外仓总库存+在途) − 年底备货量
   const deduct = fcStockDeduct(row);
   const raw = Math.round((s.forecastSum - deduct - (isNaN(qty) ? 0 : qty)) * 10) / 10;
   const res = fcApplyOrderNote(raw, fcNum(row.moq), fcNum(row.boxSpec), s.stockout);
