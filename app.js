@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v374';
+const APP_CODE_VERSION = '20261228v375';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3700,7 +3700,9 @@ function fcStockDeduct(row) {
   return (isNaN(ov) ? 0 : ov) + (isNaN(it) ? 0 : it);
 }
 // v329：原始加单量 → 建议数量与备注（含「已断货不缓发，改分批发」例外）
-function fcApplyOrderNote(raw, moq, box, stockout) {
+// v375：暂缓分支的「暂缓量」= −年底备货量（用户口径：暂缓只针对要备的货，既有库存不算进暂缓量）；
+//       加单 / 分批发两分支不动。第 5 参数缺省时回退旧行为 fcRoundHalf(raw)，兼容历史调用。
+function fcApplyOrderNote(raw, moq, box, stockout, yearEndQty) {
   const moqV = (!isNaN(moq) && moq > 0) ? moq : 0;
   const boxV = (!isNaN(box) && box > 0) ? box : 0;
   let suggest = raw, note = '';
@@ -3710,8 +3712,9 @@ function fcApplyOrderNote(raw, moq, box, stockout) {
       suggest = 0;
       note = '分批发';
     } else {
-      // v312：暂缓不考虑起订量/箱规，四舍五入到整数
-      suggest = fcRoundHalf(raw);
+      // v375：暂缓量 = −年底备货量；无备货量参数则回退 v312 的 fcRoundHalf(raw)
+      const q = fcNum(yearEndQty);
+      suggest = (isNaN(q) ? fcRoundHalf(raw) : fcRoundHalf(-q));
       note = '暂缓，有呆滞风险';
     }
   } else if (raw > 0) {
@@ -3739,7 +3742,7 @@ function fcYearEndFormula(row, uploadDate, yearEndQty) {
   // v374：raw = 预估求和 − (海外仓总库存+在途) − 年底备货量
   const deduct = fcStockDeduct(row);
   const raw = Math.round((s.forecastSum - deduct - (isNaN(qty) ? 0 : qty)) * 10) / 10;
-  const res = fcApplyOrderNote(raw, fcNum(row.moq), fcNum(row.boxSpec), s.stockout);
+  const res = fcApplyOrderNote(raw, fcNum(row.moq), fcNum(row.boxSpec), s.stockout, (isNaN(qty) ? 0 : qty));
   return { ...res, availableDays: s.availableDays, overseasDays: s.overseasDays, stockoutDate: s.stockoutDate,
     onShelfDate: s.onShelfDate, stockoutDateStr: s.stockoutDateStr, forecastSum: s.forecastSum, raw, stockout: s.stockout, deduct };
 }
@@ -3955,7 +3958,7 @@ function buildForecastRows() {
     // v373：跨平台合并时，库存扣减同样按各行累加，与多平台预估求和/总备货量口径一致
     const deduct = items.reduce((acc, { row }) => acc + fcStockDeduct(row), 0);
     const raw = Math.round((sum - deduct - yeQty) * 10) / 10;
-    const res = fcApplyOrderNote(raw, moq, box, stockoutAny);
+    const res = fcApplyOrderNote(raw, moq, box, stockoutAny, yeQty);
     const note = res.note ? res.note + '（全平台）' : '';
     items.forEach(({ idx }) => {
       out[idx].fcFormulaSuggest = res.suggest;
