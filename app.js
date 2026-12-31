@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v394';
+const APP_CODE_VERSION = '20261228v395';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -639,7 +639,7 @@ const TOUR_STEPS = {
   ],
 };
 const Tour = {
-  active: false, idx: 0, role: '', steps: [], _timer: null, _keyHandler: null, _reflow: null,
+  active: false, idx: 0, role: '', steps: [], _timer: null, _keyHandler: null, _reflow: null, _watch: null, _lastSig: null,
   _skippedAll: false,
   _seen() { if (this._skippedAll) return true; try { return localStorage.getItem(TOUR_SEEN_KEY) === '1'; } catch (e) { return true; } },
   _markSeen() { this._skippedAll = true; try { localStorage.setItem(TOUR_SEEN_KEY, '1'); } catch (e) {} },
@@ -702,6 +702,8 @@ const Tour = {
     this._reflow = () => { if (this.active) this._place(); };
     window.addEventListener('resize', this._reflow);
     window.addEventListener('scroll', this._reflow, true);
+    // v395：弹窗内容/滚动是异步稳定的，目标位置变了就重新摆一次卡片，避免挡住被讲解的区域
+    this._watch = setInterval(() => { if (this.active && this._placeSig() !== this._lastSig) this._place(); }, 120);
   },
   _mount() {
     if (document.getElementById('tour-root')) return;
@@ -742,10 +744,18 @@ const Tour = {
     root.querySelector('.tour-prev').style.display = this.idx > 0 ? '' : 'none';
     root.querySelector('.tour-next').textContent = this.idx === this.steps.length - 1 ? '完成' : '下一步';
     if (s._target && s._target.isConnected) {
-      try { s._target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+      // v395：弹窗里的目标居中滚动，给卡片留出上下空间，避免只能压在内容上
+      const inModal = !!(s._target.closest && s._target.closest('#modal-body, .modal-body'));
+      try { s._target.scrollIntoView({ block: inModal ? 'center' : 'nearest', inline: 'nearest' }); } catch (e) {}
     }
     root.querySelector('.tour-tip').style.display = 'block';
     this._place();
+  },
+  _placeSig() {
+    const s = this.steps[this.idx] || {};
+    let t = null;
+    try { if (s._target && s._target.isConnected && this._visible(s._target)) t = s._target.getBoundingClientRect(); } catch (e) {}
+    return this.idx + '|' + window.innerWidth + 'x' + window.innerHeight + '|' + (t ? [t.left, t.top, t.width, t.height].map(Math.round).join(',') : 'none');
   },
   _place() {
     const root = document.getElementById('tour-root');
@@ -754,16 +764,20 @@ const Tour = {
     const spot = root.querySelector('.tour-spot');
     const tip = root.querySelector('.tour-tip');
     const vw = window.innerWidth, vh = window.innerHeight;
-    let hasTarget = false;
+    let hasTarget = false, sr = null;
     if (s._target && s._target.isConnected && this._visible(s._target)) {
-      const r = s._target.getBoundingClientRect();
-      if (r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw) {
+      const tr = s._target.getBoundingClientRect();
+      if (tr.bottom > 0 && tr.top < vh && tr.right > 0 && tr.left < vw) {
         const pad = 6;
+        // v395：spot 有 .18s 过渡动画，卡片定位必须直接用目标 rect，不能读动画中的 spot
+        const sl = Math.max(2, tr.left - pad), stp = Math.max(2, tr.top - pad);
+        const sw = Math.max(10, tr.width + pad * 2), sh = Math.max(10, tr.height + pad * 2);
         spot.style.display = 'block';
-        spot.style.left = Math.max(2, r.left - pad) + 'px';
-        spot.style.top = Math.max(2, r.top - pad) + 'px';
-        spot.style.width = Math.max(10, r.width + pad * 2) + 'px';
-        spot.style.height = Math.max(10, r.height + pad * 2) + 'px';
+        spot.style.left = sl + 'px';
+        spot.style.top = stp + 'px';
+        spot.style.width = sw + 'px';
+        spot.style.height = sh + 'px';
+        sr = { left: sl, top: stp, width: sw, height: sh, right: sl + sw, bottom: stp + sh };
         hasTarget = true;
       }
     }
@@ -773,15 +787,34 @@ const Tour = {
     if (!hasTarget) {
       tip.style.left = Math.max(12, (vw - tw) / 2) + 'px';
       tip.style.top = Math.max(12, (vh - th) / 2) + 'px';
+      this._lastSig = this._placeSig();
       return;
     }
-    const r = spot.getBoundingClientRect();
+    const r = sr;
+    const gap = 12, mg = 12;
+    const spaceBelow = vh - r.bottom - gap - mg;
+    const spaceAbove = r.top - gap - mg;
+    const spaceRight = vw - r.right - gap - mg;
+    const spaceLeft = r.left - gap - mg;
+    const midX = r.left + r.width / 2 - tw / 2, midY = r.top + r.height / 2 - th / 2;
     let left, top;
-    if (r.bottom + th + 16 <= vh) { top = r.bottom + 12; left = r.left + r.width / 2 - tw / 2; }
-    else if (r.top - th - 16 >= 0) { top = r.top - th - 12; left = r.left + r.width / 2 - tw / 2; }
-    else { top = Math.max(12, Math.min(vh - th - 12, r.top)); left = (r.right + tw + 14 <= vw) ? r.right + 12 : Math.max(12, r.left - tw - 12); }
-    tip.style.left = Math.max(12, Math.min(vw - tw - 12, left)) + 'px';
-    tip.style.top = Math.max(12, Math.min(vh - th - 12, top)) + 'px';
+    if (spaceBelow >= th) { top = r.bottom + gap; left = midX; }
+    else if (spaceAbove >= th) { top = r.top - gap - th; left = midX; }
+    else if (spaceRight >= tw) { left = r.right + gap; top = midY; }
+    else if (spaceLeft >= tw) { left = r.left - gap - tw; top = midY; }
+    else {
+      // 四周都放不下（目标区域很大）：贴到剩余空间最大的一侧，尽量不压住目标
+      const best = [
+        { s: spaceBelow, l: midX, t: r.bottom + gap },
+        { s: spaceAbove, l: midX, t: r.top - gap - th },
+        { s: spaceRight, l: r.right + gap, t: midY },
+        { s: spaceLeft, l: r.left - gap - tw, t: midY },
+      ].sort((a, b) => b.s - a.s)[0];
+      left = best.l; top = best.t;
+    }
+    tip.style.left = Math.max(mg, Math.min(vw - tw - mg, left)) + 'px';
+    tip.style.top = Math.max(mg, Math.min(vh - th - mg, top)) + 'px';
+    this._lastSig = this._placeSig();
   },
   next() { if (!this.active) return; if (this.idx >= this.steps.length - 1) { this.finish(); return; } this.idx++; this._render(); this._skipOptional(); },
   // v394：optional 步骤（如「其他平台预估」小表）没有对应元素时自动跳到下一步
@@ -804,6 +837,7 @@ const Tour = {
     this.active = false;
     this._markSeen();
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    if (this._watch) { clearInterval(this._watch); this._watch = null; }
     document.removeEventListener('keydown', this._keyHandler, true);
     if (this._reflow) { window.removeEventListener('resize', this._reflow); window.removeEventListener('scroll', this._reflow, true); }
     const root = document.getElementById('tour-root');
