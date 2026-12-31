@@ -562,10 +562,10 @@ th:hover .col-filter-btn, .col-filter-btn:hover, .col-filter-btn.col-filter-acti
 /* v365：单击单元格时同行同列十字高亮（低饱和淡灰蓝，不抢内容）
    v366：改「固定不透明极淡色」——半透明会叠在冻结列/历史列原有底色上，同一行出现深浅两段色块；
    固定色后无论底下是什么底色都均匀一致，且比原先更淡，不会出现一整条明显的灰带。 */
-.forecast-table td.fc-cross-line { background: #f4f7fa !important; }
+.forecast-table td.fc-cross-line { background: #eef4fe !important; }
 .forecast-table td.fc-cross-active {
-  background: #eaf2fe !important;
-  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, .22);
+  background: #dbeafe !important;
+  box-shadow: inset 0 0 0 1.5px rgba(37, 99, 235, .5);
 }
 .fc-predict-btn { background: #ede9fe; color: #6d28d9; border: 1px solid #ddd6fe; padding: 3px 8px; font-size: 12px; white-space: nowrap; }
 .fc-predict-btn:hover { background: #ddd6fe; }
@@ -904,4 +904,32 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 @media (max-width: 600px) {
   .fc-ship-rowline { flex-wrap: wrap; }
   .fc-ship-legend { width: 100%; }
+}
+
+/* ===== v385：趋势图十字亮标 + 弹窗属性重排（KPI + 分组键值）+ 物流轨道（长度=采购已交，三段新配色）===== */
+.fc-trend-cross { pointer-events: none; }
+.fc-chart-tip-empty { color: #94a3b8; }
+.fc-sec-title { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: #334155; }
+.fc-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.fc-kpi { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px; padding: 7px 10px; }
+.fc-kpi label { display: block; font-size: 11px; color: #64748b; margin-bottom: 2px; }
+.fc-kpi b { font-size: 15px; font-weight: 700; color: #0f172a; }
+.fc-kv-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.fc-kv-group { border: 1px solid #eef2f7; border-radius: 8px; padding: 8px 10px; background: #fff; }
+.fc-kv-title { font-size: 11px; font-weight: 700; color: #64748b; letter-spacing: .3px; margin-bottom: 3px; }
+.fc-kv-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; }
+.fc-kv-row span { color: #64748b; flex: none; }
+.fc-kv-row b { font-weight: 600; color: #1e293b; text-align: right; word-break: break-all; }
+.fc-ship-bar.fc-bar-track { background: #f1f5f9; }
+.fc-logi-track { height: 100%; border-radius: 3px; overflow: hidden; }
+.fc-logi-segs { display: flex; height: 100%; }
+.fc-sb-pend { background: #cbd5e1; }
+.fc-sb-cab { background: #f59e0b; }
+.fc-sb-ship { background: #10b981; }
+.fc-sq-pend { background: #cbd5e1; }
+.fc-sq-cab { background: #f59e0b; }
+.fc-sq-ship { background: #10b981; }
+@media (max-width: 640px) {
+  .fc-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fc-kv-groups { grid-template-columns: 1fr; }
 }
