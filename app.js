@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v386';
+const APP_CODE_VERSION = '20261228v387';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3313,6 +3313,9 @@ const ExcelParser = {
         waitShip: get(['待发货']) || gc([fileMonth || '9月'], ['待发货']),
         shipped: get(['已发货']) || gc([fileMonth || '9月'], ['已发货']),
         logisticsPending: get(['物流未处理']) || gc([fileMonth || '9月'], ['物流未处理', '未处理']),
+        // v387：1月块补充「上月未交转接 / 物流未处理转接」
+        prevUnshippedTransfer: gfExact(obj, ['上月未交转接', fileMonth + '上月未交转接']) || get(['上月未交转接']),
+        logiPendingTransfer: gfExact(obj, ['物流未处理转接', fileMonth + '物流未处理转接']) || get(['物流未处理转接']),
       };
       return mapped;
     });
@@ -4005,7 +4008,7 @@ function buildForecastRows() {
     });
     // v381：交付明细月 7 列——按上面 delivIndex 规则取值（未命中一律置空，不再从 6平台表/沃尔玛表补）
     merged.nextMonthTarget = '';
-    ['nextWaitContainer', 'nextLoading', 'nextWaitShip', 'nextShipped', 'nextDeliveryQty', 'nextRemainingDelivery'].forEach(f => { merged[f] = ''; });
+    ['nextWaitContainer', 'nextLoading', 'nextWaitShip', 'nextShipped', 'nextDeliveryQty', 'nextRemainingDelivery', 'nextPrevUnshipped', 'nextLogiTransfer'].forEach(f => { merged[f] = ''; });
     if (delivActive) {
       const k5 = fcFiveKey(r);
       let dRec = null;
@@ -4025,6 +4028,8 @@ function buildForecastRows() {
         merged.nextShipped = dv(dRec.shipped);
         merged.nextDeliveryQty = dv(dRec.deliveryQty);
         merged.nextRemainingDelivery = dv(dRec.remainingDelivery);
+        merged.nextPrevUnshipped = dv(dRec.prevUnshippedTransfer);
+        merged.nextLogiTransfer = dv(dRec.logiPendingTransfer);
       }
     }
     // v342：运营在线编辑值投影到展示字段（最高优先级）——来自各人 fcedit_* 合并后的索引；
@@ -9902,7 +9907,7 @@ function fcShortDate(v) {
 }
 // ===== v298 打标 / 格式化 =====
 // 百分比字段：源值可能是 0.044（小数）也可能已是 4.4（百分数），统一显示成 "4.4%"。
-const FC_PCT_FIELDS = new Set(['afterSalesRate']); // v381：利润率三列已合并为「公司级利润」，不再按百分比格式化
+const FC_PCT_FIELDS = new Set(['afterSalesRate', 'companyProfit']); // v387：公司级利润按百分比显示（两位小数）；v381 三列利润率已合并为一列
 function fcPct(v) {
   if (v === '' || v == null) return v;
   const s = String(v).trim();
@@ -9987,6 +9992,19 @@ function fcSlowMoving(row) {
   return !isNaN(n) && n > 0;
 }
 // 负利润打标：v381 改看「公司级利润」——数值 < 0 即负利润（兼容带 % / 千分位）
+// v387：物流负责人规则——FBA 统一周媛媛；车厢盖 统一董斌伟（陈雨微的沃尔玛车盖归陈雨微）；其余黄良耿
+function fcLogisticsOwner(row) {
+  const fba = String((row && row.isFba) == null ? '' : row.isFba).trim().toLowerCase();
+  const isFba = fba === '是' || fba === 'y' || fba === 'yes' || fba === 'true' || fba === '1' || fba === 'fba';
+  if (isFba) return '周媛媛';
+  const cat = String((row && row.bigCategory) || '') + ' ' + String((row && row.displayName) || '');
+  if (cat.indexOf('车厢') !== -1) {
+    const op = String((row && row.opManager) || '').trim();
+    if (op === '陈雨微') return '陈雨微'; // 陈雨微名下即沃尔玛车盖
+    return '董斌伟';
+  }
+  return '黄良耿';
+}
 function fcNegativeProfit(row) {
   const n = parseFloat(String(row && row.companyProfit != null ? row.companyProfit : '').replace(/[,%\s]/g, ''));
   return !isNaN(n) && n < 0;
@@ -10183,7 +10201,7 @@ const FORECAST_COLS_ALL = [
   { f: 'p6OnShelfDate', l: '最近批次上架日期', filter: 'numeric', filterKey: 'on-shelf-date', filterType: 'date' },
   { f: 'fcStockoutDate', l: '断货日期', filter: 'numeric', filterKey: 'stockout-date', filterType: 'date' },
   { f: 'h2612', l: '2612(T-2)历史销量' }, // v346：以 6平台表为准
-  { f: 'augTarget', l: MONTH_NOW + '发货目标' },
+  { f: 'augTarget', l: MONTH_NOW + '发货目标', filter: 'numeric', filterKey: 'aug-target' },
   // v302：这 7 列做成 Excel 式分组（默认收起，点 ＋ 展开/－ 收起）；v385：列名不再带 (T-2)
   { f: 'waitContainer', l: MONTH_NOW + '待装柜', group: 'ship' },
   { f: 'loading', l: MONTH_NOW + '装柜中', group: 'ship' },
@@ -10193,7 +10211,7 @@ const FORECAST_COLS_ALL = [
   { f: 'remainingDelivery', l: MONTH_NOW + '剩余交付', group: 'ship' },
   { f: 'logisticsPending', l: MONTH_NOW + '物流未处理', group: 'ship' },
   // v381：交付明细月（当前 1 月）7 列：1月发货目标(T) + 6 列分组收起（标签随上传文件月份自动刷新）
-  { f: 'nextMonthTarget', l: MONTH_NEXT + '发货目标(T)', detailCol: '发货目标' },
+  { f: 'nextMonthTarget', l: MONTH_NEXT + '发货目标(T)', detailCol: '发货目标', filter: 'numeric', filterKey: 'next-target' },
   { f: 'nextWaitContainer', l: MONTH_NEXT + '待装柜(T)', group: 'shipNext', detailCol: '待装柜' },
   { f: 'nextLoading', l: MONTH_NEXT + '装柜中(T)', group: 'shipNext', detailCol: '装柜中' },
   { f: 'nextWaitShip', l: MONTH_NEXT + '待发货(T)', group: 'shipNext', detailCol: '待发货' },
@@ -10347,15 +10365,12 @@ function fcHistTrendSvg(row, otherSeries) {
   };
   const marks = (peak ? markPoint(peak, '峰值 ' + peak.v, '#dc2626', -10) : '') +
     (trough && (!peak || trough.i !== peak.i) ? markPoint(trough, '最低 ' + trough.v, '#059669', 15) : '');
-  const last12 = histNums.slice(-12).map(d => d.v);
-  const avg12 = last12.length ? last12.reduce((a, b) => a + b, 0) / last12.length : null;
-  const futSum = futNums.length ? futNums.reduce((s, d) => s + d.v, 0) : null;
-  const summary = [
-    avg12 != null ? `近12月均值 ${Math.round(avg12 * 10) / 10}` : '',
-    peak ? `历史最高 ${peak.v}（${peak.m}）` : '',
-    trough ? `历史最低 ${trough.v}（${trough.m}）` : '',
-    futSum != null ? `在线预估合计 ${Math.round(futSum * 10) / 10}（${futNums[0].m}–${futNums[futNums.length - 1].m}）` : ''
-  ].filter(Boolean).join(' · ');
+  // v387：只保留「在线预估合计」，且只合计到 2707（历史最高/最低/近12月均值文字去掉，图上红绿点与标注仍在）
+  const futTo07 = futNums.filter(d => String(d.m) <= '2707');
+  const futSum = futTo07.length ? futTo07.reduce((s, d) => s + d.v, 0) : null;
+  const summary = futSum != null
+    ? `在线预估合计 ${Math.round(futSum * 10) / 10}（${futTo07[0].m}–${futTo07[futTo07.length - 1].m}）`
+    : '';
   // v384：鼠标移动到节点/月份上显示浮层（历史销量（实际）+ 在线实时预估），替代浏览器原生 title
   // v385：同时显示明显十字亮标（当月竖带 + 竖向虚线 + 水平虚线 + 数据点大圆点，浮层只显示有值的那一行）
   const colStep = n > 1 ? (W - L - R) / (n - 1) : (W - L - R);
@@ -10391,16 +10406,19 @@ function fcShipFmt(n) {
 function fcShipDeliveryHtml(row) {
   const months = [
     {
-      label: MONTH_NOW, tag: '', hasPending: true,
+      label: MONTH_NOW, tag: '', hasPending: true, hasTransfer: false,
       target: row.augTarget, delivery: row.deliveryQty, remaining: row.remainingDelivery,
       pending: row.logisticsPending, waitContainer: row.waitContainer, loading: row.loading,
       waitShip: row.waitShip, shipped: row.shipped,
+      prevTransfer: '', logiTransfer: '',
     },
     {
-      label: MONTH_NEXT, tag: 'T', hasPending: false,
+      // v387：1月块补「上月未交转接 / 物流未处理转接」（来自交付明细 xlsx）
+      label: MONTH_NEXT, tag: 'T', hasPending: false, hasTransfer: true,
       target: row.nextMonthTarget, delivery: row.nextDeliveryQty, remaining: row.nextRemainingDelivery,
       pending: '', waitContainer: row.nextWaitContainer, loading: row.nextLoading,
       waitShip: row.nextWaitShip, shipped: row.nextShipped,
+      prevTransfer: row.nextPrevUnshipped, logiTransfer: row.nextLogiTransfer,
     },
   ];
   const blocks = months.map(mo => {
@@ -10409,7 +10427,9 @@ function fcShipDeliveryHtml(row) {
     const wc = fcShipNum(mo.waitContainer), ld = fcShipNum(mo.loading), ws = fcShipNum(mo.waitShip), sh = fcShipNum(mo.shipped);
     const cabValues = [wc, ld, ws].filter(v => v != null);
     const cab = cabValues.length ? cabValues.reduce((a, b) => a + b, 0) : null; // 物流装柜 = 待装柜+装柜中+待发货
-    const hasAny = [t, d, pend, cab, sh].some(v => v != null);
+    const prevTr = mo.hasTransfer ? fcShipNum(mo.prevTransfer) : null;
+    const logiTr = mo.hasTransfer ? fcShipNum(mo.logiTransfer) : null;
+    const hasAny = [t, d, pend, cab, sh, prevTr, logiTr].some(v => v != null);
     const head = `<div class="fc-ship-mtitle">${mo.label} 发货与交付${mo.tag ? ` <span class="fc-ship-mtag">${mo.tag}</span>` : ''}</div>`;
     if (!hasAny) return `<div class="fc-ship-month">${head}<div class="fc-ship-empty">暂无 ${mo.label} 发货与交付数据（未上传对应交付明细或未匹配到此 SKU）</div></div>`;
     const logiSum = (pend || 0) + (cab || 0) + (sh || 0);
@@ -10423,6 +10443,7 @@ function fcShipDeliveryHtml(row) {
       <div class="fc-ship-legend">
         <span class="fc-ship-leg" title="本月发货目标：${fcShipFmt(t)}">${sq('fc-sq-outline')}<span>本月发货目标</span><b>${fcShipFmt(t)}</b></span>
         <span class="fc-ship-leg" title="采购已交：${fcShipFmt(d)}（供应商本月已交付数量）">${sq('fc-sq-buy')}<span>采购已交</span><b>${fcShipFmt(d)}</b></span>
+        ${prevTr != null ? `<span class="fc-ship-leg" title="上月未交转接：${fcShipFmt(prevTr)}（上个月没交完、转到本月继续交的数量）">${sq('fc-sq-trnk')}<span>上月未交转接</span><b>${fcShipFmt(prevTr)}</b></span>` : ''}
       </div>
     </div>`;
     // 物流行：v385 不再单列「采购已交」图例——采购已交就是整条物流轨道（长度按采购已交占基准比例算），
@@ -10435,6 +10456,7 @@ function fcShipDeliveryHtml(row) {
     segs.push(`<div class="fc-sb-seg fc-sb-ship" style="width:${pctOfLogi(sh)}%" title="本月已发走：${fcShipFmt(sh)}（已发货数量）"></div>`);
     const logiLegs = [
       mo.hasPending ? `<span class="fc-ship-leg" title="物流未处理：${fcShipFmt(pend)}">${sq('fc-sq-pend')}<span>物流未处理</span><b>${fcShipFmt(pend)}</b></span>` : '',
+      logiTr != null ? `<span class="fc-ship-leg" title="物流未处理转接：${fcShipFmt(logiTr)}（上月物流没处理完、转到本月的量）">${sq('fc-sq-trnk')}<span>物流未处理转接</span><b>${fcShipFmt(logiTr)}</b></span>` : '',
       `<span class="fc-ship-leg" title="物流装柜：${fcShipFmt(cab)}（正在装柜、待发货的量）">${sq('fc-sq-cab')}<span>物流装柜</span><b>${fcShipFmt(cab)}</b></span>`,
       `<span class="fc-ship-leg" title="本月已发走：${fcShipFmt(sh)}（已发货数量）">${sq('fc-sq-ship')}<span>本月已发走</span><b>${fcShipFmt(sh)}</b></span>`,
     ].filter(Boolean).join('');
@@ -10443,10 +10465,20 @@ function fcShipDeliveryHtml(row) {
       <div class="fc-ship-barwrap"><div class="fc-ship-bar fc-bar-track"><div class="fc-logi-track" style="width:${w(logiRef)}%" title="物流轨道长度 = 采购已交 ${fcShipFmt(d)}"><div class="fc-logi-segs">${segs.join('')}</div></div></div></div>
       <div class="fc-ship-legend">${logiLegs}</div>
     </div>`;
-    const rate = (t != null && t > 0 && d != null) ? (' · 交付进度 ' + (Math.round(d / t * 1000) / 10) + '%') : '';
-    // v386：发货进度 = 已发货 / 本月发货目标
-    const shipRate = (t != null && t > 0 && sh != null) ? (' · 发货进度 ' + (Math.round(sh / t * 1000) / 10) + '%') : '';
-    const sub = `<div class="fc-ship-note">剩余交付 ${fcShipFmt(rem)}${rate}${shipRate}</div>`;
+    const delivPct = (t != null && t > 0 && d != null) ? Math.round(d / t * 1000) / 10 : null;
+    const shipPct = (t != null && t > 0 && sh != null) ? Math.round(sh / t * 1000) / 10 : null;
+    const rate = delivPct != null ? (' · 交付进度 ' + delivPct + '%') : '';
+    // v386：发货进度 = 已发货 / 本月发货目标；v387：落后交付进度时标黄/橙，缺口大时补「待发 N」
+    let shipRateHtml = '';
+    let pendingHtml = '';
+    if (shipPct != null) {
+      const lag = (delivPct != null) ? (delivPct - shipPct) : 0;
+      const cls = lag >= 20 ? 'fc-rate-warn fc-rate-danger' : (lag >= 5 ? 'fc-rate-warn' : '');
+      shipRateHtml = ` · <span class="${cls}" title="发货进度 = 已发货 / 本月发货目标">发货进度 ${shipPct}%</span>`;
+      const pendingQty = (t != null && sh != null) ? Math.max(0, t - sh) : 0;
+      if (pendingQty > 0 && lag >= 10) pendingHtml = ` · <span class="fc-rate-warn${lag >= 20 ? ' fc-rate-danger' : ''}" title="待发 = 本月发货目标 − 已发货">待发 ${fcShipFmt(pendingQty)}</span>`;
+    }
+    const sub = `<div class="fc-ship-note">剩余交付 ${fcShipFmt(rem)}${rate}${shipRateHtml}${pendingHtml}</div>`;
     return `<div class="fc-ship-month">${head}${buyRow}${logiRow}${sub}</div>`;
   }).join('');
   return `<div class="fc-ship-deliv">${blocks}</div>`;
@@ -11140,23 +11172,24 @@ const ForecastUI = {
     // 等级/30D/公司级别销量 是用户对 6平台表三列的业务叫法（priority / 30d(T-2) / 计算值）
     // v385：属性区重新排布——4 个关键指标（断货日期 / 公司级别销量 / 等级 / 30D）单独一行 KPI 卡，
     // 其余属性按 产品 / 履约 / 责任与供应商 三组紧凑键值行展示，不再一堆等大灰块
+    // v387：断货日期 hover 显示可售天数；公司级别销量 hover 显示加权月销 / 正常库存月销
     const kpis = [
-      ['断货日期', row.fcStockoutDate],
-      ['公司级别销量', companySales],
-      ['等级', row.priority],
-      ['30D', row.sales30d],
+      ['断货日期', row.fcStockoutDate, (row.fcAvailableDays !== '' && row.fcAvailableDays != null) ? `可售天数 ${row.fcAvailableDays} 天（海外仓+在途）/ 公司级日销` : '暂无可用天数'],
+      ['公司级别销量', companySales, `加权月销 ${(row.weightedSales === '' || row.weightedSales == null) ? '-' : row.weightedSales} × 0.6 + 正常库存月销 ${(row.monthlySales === '' || row.monthlySales == null) ? '-' : row.monthlySales} × 0.4`],
+      ['等级', row.priority, ''],
+      ['30D', row.sales30d, ''],
     ];
     const attrGroups = [
-      ['产品', [['品类', row.displayName], ['大类', row.bigCategory], ['淡旺季', fcSeasonSummary(row)], ['新品标记', row.isNewProduct]]],
+      ['产品', [['品类', row.displayName], ['大类', row.bigCategory], ['淡旺季', fcSeasonSummary(row)], ['新品标记', row.isNewProduct], ['销售状态', row.salesStatus]]],
       ['属性', [['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country], ['是否偏仓', row.isBiasWarehouse]]],
-      ['负责人', [['采购员', row.priorityBuyer], ['计划负责人', row.planManager], ['供应商ID', wlSupplier], ['供应商状态', wlStatus]]],
+      ['负责人', [['采购负责人', row.priorityBuyer], ['计划负责人', row.planManager], ['物流负责人', fcLogisticsOwner(row), '物流负责人规则：FBA → 周媛媛；车厢盖 → 董斌伟（陈雨微的沃尔玛车盖 → 陈雨微）；其余 → 黄良耿'], ['供应商ID', wlSupplier], ['供应商状态', wlStatus]]],
     ];
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
-    const kpiHtml = kpis.map(([l, v]) => `<div class="fc-kpi"><label>${l}</label><b>${fieldVal(v)}</b></div>`).join('');
+    const kpiHtml = kpis.map(([l, v, tip]) => `<div class="fc-kpi"${tip ? ` title="${escapeHtml(tip)}"` : ''}><label>${l}</label><b>${fieldVal(v)}</b></div>`).join('');
     const groupsHtml = attrGroups.map(([title, list]) =>
       `<div class="fc-kv-group"><div class="fc-kv-title">${title}</div>` +
-      list.map(([l, v]) => `<div class="fc-kv-row"><span>${l}</span><b>${fieldVal(v)}</b></div>`).join('') + '</div>').join('');
+      list.map(([l, v, tip]) => `<div class="fc-kv-row"${tip ? ` title="${escapeHtml(tip)}"` : ''}><span>${l}</span><b>${fieldVal(v)}</b></div>`).join('') + '</div>').join('');
     // v297：历史格加 data-fcnum，容器加 fc-hist-grid，支持框选求和
     // v332：改为 25 年一行、26 年一行（12 列 × 2 行）
     const histHtml = `<div class="fc-hist-grid">` +
@@ -11182,7 +11215,7 @@ const ForecastUI = {
     const headHtml = `<div style="margin-bottom:10px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
         <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
         <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} ${escapeHtml(row.opManager || '')}</span>
-        ${row.goodsId ? `<span class="fc-head-gid" style="color:var(--text-muted);font-size:12px;margin-left:10px">货品ID <b style="color:#334155;font-weight:600">${escapeHtml(row.goodsId)}</b></span>` : ''}
+        ${row.goodsId ? `<span class="fc-head-gid" style="color:var(--text-muted);font-size:12px;margin-left:10px" title="货品ID">${escapeHtml(row.goodsId)}</span>` : ''}
         <!-- v349：仅当预估表与 6平台表运营不一致时，显示匹配前主表里的原运营名 -->
         ${row._origOpManager ? `<span style="color:var(--text-muted);font-size:11px;margin-left:10px">上一个预估运营：${escapeHtml(row._origOpManager)}</span>` : ''}
       </div>`;
@@ -11193,9 +11226,7 @@ const ForecastUI = {
       <h4 class="fc-sec-title" style="margin-top:14px">历史销量 2025-1 – 2026-12 · 在线实时预估</h4>
       ${fcHistTrendSvg(row, ch1Others)}
       ${histHtml}
-      <p style="font-size:11px;color:var(--text-muted);margin:12px 0 0">公司级别销量=加权月销×0.6+正常库存月销×0.4</p>
-      <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">断货日期=当天+可售天数；可售天数=(海外仓总库存+在途)/公司级日销；</p>
-      <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">上架日期=可售天数&lt;30 ? 当天+60 : 断货日期</p>
+      <div class="fc-formula-line"><span>小巴的算法口径</span><span class="fc-bubble-wrap" tabindex="0">?<span class="fc-bubble">💡 公司级别销量 = 加权月销×0.6 + 正常库存月销×0.4<br>⏰ 断货日期 = 当天 + 可售天数；可售天数 = (海外仓总库存 + 在途) / 公司级日销<br>🛒 上架日期 = 可售天数 &lt; 30 ? 当天 + 60 : 断货日期</span></span></div>
       ${othHtml}`;
     // v384：弹窗分两页——第 1 页销量与属性，第 2 页当月/次月发货与交付（采购/物流条形图）
     const body = headHtml + `
@@ -11205,7 +11236,7 @@ const ForecastUI = {
       </div>
       <div id="fc-dt-pane-0">${pane0}</div>
       <div id="fc-dt-pane-1" style="display:none">${fcShipDeliveryHtml(row)}</div>`;
-    Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
+    Modal.show('SKU 详情', body);
   },
 
   // ---- 行内预测工具：按品类系数逐月递推，运营可改默认值、自动跳数值，并一键填入在线表 2701–2712 ----
@@ -11501,6 +11532,9 @@ const FORECAST_NUM_FILTERS = [
   { col: 'available-days', prop: 'availableDaysFilter', field: 'fcAvailableDays' },
   // v383：建议发货量（计划看板专属列）
   { col: 'ship-qty', prop: 'shipQtyFilter', field: '_shipQty' },
+  // v387：12月/1月 发货目标数字筛选
+  { col: 'aug-target', prop: 'augTargetFilter', field: 'augTarget' },
+  { col: 'next-target', prop: 'nextTargetFilter', field: 'nextMonthTarget' },
 ];
 Object.assign(ForecastUI, numericFilterMixin('ForecastUI', FORECAST_NUM_FILTERS, 'renderTable'));
 ForecastUI.clearAllNumFilters = function () {

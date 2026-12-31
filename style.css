@@ -940,3 +940,13 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 #modal-overlay .modal-header button { cursor: pointer; }
 body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move; }
 .fc-head-gid b { font-weight: 600; }
+
+/* ===== v387：转接图例色块 + 发货进度告警色 + 底部口径一行小字气泡 ===== */
+.fc-sq-trnk { background: #bae6fd; border: 1px solid #7dd3fc; }
+.fc-rate-warn { color: #d97706; font-weight: 600; }
+.fc-rate-danger { color: #dc2626; }
+.fc-formula-line { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 11px; color: var(--text-muted, #94a3b8); }
+.fc-bubble-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: #e0f2fe; color: #0284c7; font-size: 11px; font-weight: 700; cursor: help; outline: none; }
+.fc-bubble { display: none; position: absolute; left: -8px; bottom: 22px; width: max-content; max-width: 300px; white-space: normal; background: #fff; color: #475569; border: 1px solid #bae6fd; border-radius: 12px; padding: 8px 12px; font-size: 11px; line-height: 1.9; font-weight: 400; box-shadow: 0 8px 22px rgba(14,116,144,.16); z-index: 20; text-align: left; }
+.fc-bubble::after { content: ''; position: absolute; left: 14px; top: 100%; border: 6px solid transparent; border-top-color: #fff; filter: drop-shadow(0 1px 0 #bae6fd); }
+.fc-bubble-wrap:hover .fc-bubble, .fc-bubble-wrap:focus .fc-bubble { display: block; }
