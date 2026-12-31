@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v379';
+const APP_CODE_VERSION = '20261228v380';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -748,7 +748,8 @@ const ROLE_SYNC_TYPES = {
   // v321：预测拉取/缓存再精简——whitelist 预测端用不到，不拉
   forecast: ['personnel', 'update_times', 'forecast', 'platform6', 'year_end_qty', 'ops_detail', 'walmart'], // v336：补拉运营看板明细；v364：补拉沃尔玛目标
   operation: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel'],
-  plan: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish'],
+  // v380：计划看板嵌入预测视图，需与预测窗口同表（forecast/platform6/year_end_qty/walmart）
+  plan: [...ROLE_BASE_TYPES, 'sales', 'ops_detail', 'est_sales', 'ns_stock', 'supplier', 'cancel', 'replenish', 'forecast', 'platform6', 'year_end_qty', 'walmart'],
   purchase: [...ROLE_BASE_TYPES, 'sales', 'supplier', 'cancel', 'replenish', 'goods', 'usage_guide'],
   admin: SYNC_TYPES.filter(t => !t.localOnly).map(t => t.key),
 };
@@ -1422,7 +1423,8 @@ const Sync = {
       }
 
       // v342：预测角色/管理员顺带拉各人的在线修改（fcedit_*，很小的几行）
-      if (roleTypes.includes('forecast') || options.all) {
+      // v380：计划角色看板内嵌预测视图，也要看到运营在线修改
+      if (roleTypes.includes('forecast') || roleTypes.includes('plan') || options.all) {
         try { await this.pullForecastEdits(); } catch (e) { debugLog('[Sync] 拉取在线修改失败（忽略）: ' + (e && e.message)); }
       }
       debugLog('[Sync] pull 成功，' + rows.length + ' 条清单，实际拉取 ' + results.filter(Boolean).length + ' 个类型');
@@ -1575,7 +1577,9 @@ const Sync = {
     if (!onRoleScreen) {
       // v319：按角色只轮询本角色真正需要的表；预测角色不再每 25 秒检查 sales/supplier/cancel/ns_stock
       if (currentRole === 'forecast') types.push('forecast', 'platform6', 'year_end_qty', 'ops_detail', 'walmart');
-      else if (currentRole === 'operation' || currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales');
+      // v380：计划看板含预测视图，轮询预测表；plan 仍保留原有销售/供应商等表
+      else if (currentRole === 'plan') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales', 'forecast', 'platform6', 'year_end_qty', 'walmart');
+      else if (currentRole === 'operation') types.push('sales', 'supplier', 'cancel', 'ns_stock', 'ops_detail', 'est_sales');
       else if (currentRole === 'purchase') types.push('supplier', 'replenish', 'sales');
     }
     const roleTypes = roleSyncTypes(currentRole);
@@ -1643,7 +1647,8 @@ const Sync = {
         changed = true;
       }
       // v342/v345：预测看板还要看「别人的在线修改」有没有变（fcedit_*，通常几行小数据）
-      if (!onRoleScreen && currentRole === 'forecast' && metaSig !== this._fceditsSig) {
+      // v380：计划看板内嵌预测视图，同理
+      if (!onRoleScreen && (currentRole === 'forecast' || currentRole === 'plan') && metaSig !== this._fceditsSig) {
         try { if (await this.pullForecastEdits()) changed = true; } catch (e) {}
       }
       this._fceditsSig = metaSig;
@@ -8729,6 +8734,58 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
 
 const PlanUI = {
   userName: '', currentPage: 0, filteredData: [], isAdmin: false,
+  currentView: 'ship', // v380：ship=发货看板 / forecast=预测视图
+  _fcHomeParent: null, _fcHomeNext: null, // v380：预测 embed-body 的原始位置，切回时归位
+
+  // v380：点击顶部预警项→切回发货看板并按对应档位筛选；再点一次或点清除→还原
+  applyAlertFilter(key) {
+    this.alertFilter = (this.alertFilter === key) ? '' : key;
+    this.currentPage = 0;
+    if (this.currentView !== 'ship') this.switchView('ship');
+    else { this.renderOverview(); this.renderAlerts(); }
+  },
+
+  // v380：计划看板两个视图切换。预测视图把预测窗口的表格整块搬过来并强制只读，
+  // ForecastUI 的 DOM id 全部保留（内联 onclick 跟着节点走），渲染逻辑零改动。
+  switchView(view) {
+    this.currentView = view;
+    document.querySelectorAll('#plan-view-tabs .tab').forEach(t => {
+      t.classList.toggle('active', t.getAttribute('data-pview') === view);
+    });
+    const ship = $('#plan-view-ship'), fcView = $('#plan-view-forecast'), body = $('#forecast-embed-body');
+    if (view === 'forecast') {
+      if (ship) ship.style.display = 'none';
+      if (fcView) fcView.style.display = 'flex';
+      if (body) {
+        if (!this._fcHomeParent && body.parentElement && body.parentElement.id !== 'plan-forecast-host') {
+          this._fcHomeParent = body.parentElement;
+          this._fcHomeNext = body.nextElementSibling;
+        }
+        const host = $('#plan-forecast-host');
+        if (host && body.parentElement !== host) host.appendChild(body);
+      }
+      // 用计划人员身份初始化预测表（只读：隐藏操作列/写入口、看全部运营的预测）
+      if (typeof ForecastUI !== 'undefined') {
+        ForecastUI.userName = this.userName;
+        ForecastUI.isAdmin = false;
+        ForecastUI.embeddedReadOnly = true;
+        ForecastUI._applyReadOnlyUi();
+        const clr = $('#fc-clear-ship-total'); if (clr) clr.style.display = 'none';
+        requestAnimationFrame(() => ForecastUI.renderTable());
+      }
+    } else {
+      if (fcView) fcView.style.display = 'none';
+      if (ship) ship.style.display = 'flex';
+      // 归位：把预测表搬回预测窗口，避免留在计划看板里影响运营/管理员登录后的预测窗口
+      if (body && this._fcHomeParent && body.parentElement !== this._fcHomeParent) {
+        if (this._fcHomeNext && this._fcHomeNext.parentElement === this._fcHomeParent) this._fcHomeParent.insertBefore(body, this._fcHomeNext);
+        else this._fcHomeParent.appendChild(body);
+      }
+      if (typeof ForecastUI !== 'undefined') ForecastUI.embeddedReadOnly = false;
+      this.renderOverview();
+      this.renderAlerts();
+    }
+  },
 
   init(userName) {
     this.userName = userName;
@@ -8738,12 +8795,14 @@ const PlanUI = {
     this.augTargetFilter = null; this.deliveryQtyFilter = null; this.remainingDeliveryFilter = null;
     this.sepOnShelfFilter = null; this.sepDeliverableFilter = null; this.nextBatchQtyFilter = null;
     this.shipQtyFilter = null; // v379：切换账号时重置建议发货量筛选
+    this.alertFilter = ''; // v380：切换账号时重置预警快速筛选
+    this.currentView = 'ship'; // v380：默认显示发货看板
     PLAN_MULTI_FILTERS.forEach(d => this[d.prop] = new Set());
     const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
     $('#plan-username').innerHTML = escapeHtml(userName) + badge;
     this.renderLastUpdate();
     // 异步渲染主表格，避免进入工作台时长时间白屏
-    requestAnimationFrame(() => { this.renderOverview(); this.renderAlerts(); this.renderBuyerUnfilled(); });
+    requestAnimationFrame(() => { this.renderOverview(); this.renderAlerts(); });
   },
 
   // 自动刷新专用：只重渲染数据，保留当前页码/搜索/筛选状态
@@ -8755,7 +8814,10 @@ const PlanUI = {
     this.renderOverview();
     this.renderAlerts();
     this.renderLastUpdate();
-    this.renderBuyerUnfilled();
+    // v380：计划人员停留在预测视图时，云端预测表更新也要重绘预测表
+    if (this.currentView === 'forecast' && typeof ForecastUI !== 'undefined' && ForecastUI.userName) {
+      requestAnimationFrame(() => ForecastUI.renderTable());
+    }
   },
 
   renderLastUpdate() {
@@ -8854,8 +8916,21 @@ const PlanUI = {
       else if (m.priority === '缓发') tags.push('<span class="ship-tag st-slow">缓发</span>');
       if (m.scattered) tags.push('<span class="ship-tag st-scatter">零散不发</span>');
       if (m.overCap) tags.push('<span class="ship-tag st-cap">需审批</span>');
-      return Object.assign({}, r, { _shipQty: m.shipQty > 0 ? m.shipQty : '', _shipTags: tags.join(' ') });
+      return Object.assign({}, r, { _shipQty: m.shipQty > 0 ? m.shipQty : '', _shipTags: tags.join(' '), _shipLevel: m.level, _overCap: m.overCap, _scattered: m.scattered });
     });
+
+    // v380：点击顶部预警项后的快速筛选（紧急/缺货/水位/超上限/零散）
+    if (this.alertFilter) {
+      const f = this.alertFilter;
+      data = data.filter(r => {
+        if (f === 'urgent') return r._shipLevel === '紧急缺货';
+        if (f === 'warn') return r._shipLevel === '缺货预警';
+        if (f === 'low') return r._shipLevel === '水位偏低';
+        if (f === 'overCap') return !!r._overCap;
+        if (f === 'scattered') return !!r._scattered;
+        return true;
+      });
+    }
 
     // Excel 数值筛选（9月目标/交付数量/剩余交付/建议发货量）
     data = this.applyNumericFilters(data);
@@ -8962,7 +9037,6 @@ const PlanUI = {
   },
 
   renderAlerts() {
-    const supplierData = Store.getData('supplier');
     const merged = Merger.getMergedData();
     const alerts = [];
     // v379：按文档分级预警——紧急(<14) / 预警(14-30) / 水位偏低(30-150)
@@ -8975,13 +9049,15 @@ const PlanUI = {
       if (m.overCap) buckets.overCap++;
       if (m.scattered) buckets.scattered++;
     });
-    if (buckets.urgent > 0) alerts.push(`<span class="alert-item danger">🔴 紧急缺货: ${buckets.urgent} 个SKU可售&lt;14天</span>`);
-    if (buckets.warn > 0) alerts.push(`<span class="alert-item danger">🟠 缺货预警: ${buckets.warn} 个SKU可售14-30天</span>`);
-    if (buckets.low > 0) alerts.push(`<span class="alert-item warn">🟡 水位偏低: ${buckets.low} 个SKU可售30-150天（低于150天目标）</span>`);
+    const ac = (key) => this.alertFilter === key ? ' alert-item-active' : '';
+    if (buckets.urgent > 0) alerts.push(`<span class="alert-item danger${ac('urgent')}" onclick="PlanUI.applyAlertFilter('urgent')" title="点击筛出这些SKU">🔴 紧急缺货: ${buckets.urgent} 个SKU可售&lt;14天</span>`);
+    if (buckets.warn > 0) alerts.push(`<span class="alert-item danger${ac('warn')}" onclick="PlanUI.applyAlertFilter('warn')" title="点击筛出这些SKU">🟠 缺货预警: ${buckets.warn} 个SKU可售14-30天</span>`);
+    if (buckets.low > 0) alerts.push(`<span class="alert-item warn${ac('low')}" onclick="PlanUI.applyAlertFilter('low')" title="点击筛出这些SKU">🟡 水位偏低: ${buckets.low} 个SKU可售30-150天（低于150天目标）</span>`);
     // v379：熊亚鹏——本月目标超双倍月销需管理层审批
-    if (buckets.overCap > 0) alerts.push(`<span class="alert-item danger">🚨 超发货上限: ${buckets.overCap} 个SKU本月目标&gt;双倍月销，需管理层审批</span>`);
+    if (buckets.overCap > 0) alerts.push(`<span class="alert-item danger${ac('overCap')}" onclick="PlanUI.applyAlertFilter('overCap')" title="点击筛出这些SKU">🚨 超发货上限: ${buckets.overCap} 个SKU本月目标&gt;双倍月销，需管理层审批</span>`);
     // v379：吴思音——零散不足5件不单独发（P0 除外）
-    if (buckets.scattered > 0) alerts.push(`<span class="alert-item warn">📦 零散不发: ${buckets.scattered} 个SKU水位缺口&lt;5件（P0除外）</span>`);
+    if (buckets.scattered > 0) alerts.push(`<span class="alert-item warn${ac('scattered')}" onclick="PlanUI.applyAlertFilter('scattered')" title="点击筛出这些SKU">📦 零散不发: ${buckets.scattered} 个SKU水位缺口&lt;5件（P0除外）</span>`);
+    if (this.alertFilter) alerts.push(`<span class="alert-item alert-clear" onclick="PlanUI.applyAlertFilter('')" title="清除预警筛选，显示全部">✕ 清除预警筛选</span>`);
     // v379：贺晶——数据部库存/销量前后不一致，排货前先核
     const diffMap = Store.getData('delivery_diff') || {};
     const diffCount = Object.keys(diffMap).filter(k => {
@@ -8989,39 +9065,18 @@ const PlanUI = {
       return (d.augTargetDiff || 0) !== 0 || (d.deliveryQtyDiff || 0) !== 0 || (d.remainingDeliveryDiff || 0) !== 0;
     }).length;
     if (diffCount > 0) alerts.push(`<span class="alert-item warn">🔄 数据异动: ${diffCount} 行发货数据与基线不一致，排货前请先核对</span>`);
-    // 保留原有：交期未填 / 需补订单 / 交期已填
-    const unfilled = supplierData.filter(r => !r.sepDeliveryDate);
-    if (unfilled.length > 0) {
-      const buyers = [...new Set(unfilled.map(r => r.buyer).filter(Boolean))];
-      alerts.push(`<span class="alert-item danger">⚠️ 交期未填写: ${unfilled.length} 条（${buyers.length}个采购员）</span>`);
-    }
+    // v380：移除交期未填写/交期已填（计划看板不再展示交期），保留需补订单
     const replenish = Store.getData('replenish');
     if (replenish.length > 0) alerts.push(`<span class="alert-item warn">📝 需补订单: ${replenish.length} 条</span>`);
-    if (supplierData.length > 0) alerts.push(`<span class="alert-item success">✓ 交期已填: ${supplierData.length - unfilled.length}/${supplierData.length}</span>`);
     $('#plan-alerts').innerHTML = alerts.join('') || '<span style="color:var(--text-muted);font-size:13px;padding:6px 14px">暂无预警</span>';
 
-    // 采购交期未填数量框
-    this.renderBuyerUnfilled();
+    // v380：采购交期未填 chips 已移除（下方行清空）
+    const buyerEl = $('#plan-buyer-unfilled');
+    if (buyerEl) buyerEl.innerHTML = '';
   },
 
-  renderBuyerUnfilled() {
-    const supplierData = Store.getData('supplier');
-    const unfilled = supplierData.filter(r => !r.sepDeliveryDate);
-    const byBuyer = {};
-    unfilled.forEach(r => {
-      const b = String(r.buyer || '').trim();
-      if (b) byBuyer[b] = (byBuyer[b] || 0) + 1;
-    });
-    const el = $('#plan-buyer-unfilled');
-    if (!el) return;
-    const entries = Object.entries(byBuyer).sort((a, b) => b[1] - a[1]);
-    if (entries.length === 0) {
-      el.innerHTML = '';
-      return;
-    }
-    el.innerHTML = '<span style="font-size:12px;color:var(--text-muted);margin-right:4px">📋 采购交期未填:</span>' +
-      entries.map(([name, count]) => `<span class="buyer-unfilled-chip">${escapeHtml(name)} <span class="count">${count}</span></span>`).join('');
-  }
+  // v380：采购交期未填 chips 已移除（保留空方法兼容历史调用）
+  renderBuyerUnfilled() {}
 };
 
 // ===== 运营界面 =====
@@ -10105,6 +10160,7 @@ const ForecastUI = {
 
   init(userName) {
     this.userName = userName;
+    this.embeddedReadOnly = false; // v380：从计划看板嵌入态复位（预测窗口按本人真实身份判定）
     this._hiddenCols = null; this._pickerOpen = false; // v330：换账号重新读取本人的列显示偏好
     clearTimeout(this._colPrefTimer); this._colPrefTimer = null;
     const _panel = $('#fc-col-picker'); if (_panel) _panel.style.display = 'none';
@@ -10140,7 +10196,8 @@ const ForecastUI = {
 
   // v318：全员只读身份的 UI 状态（隐藏清空发货总量按钮、显示只读徽章）
   _applyReadOnlyUi() {
-    this.isReadOnly = !this.isAdmin && isForecastReadOnly(this.userName);
+    // v380：被计划看板嵌入时强制只读（计划人员即使不在 forecastReadOnly 名单也只读）
+    this.isReadOnly = !!this.embeddedReadOnly || (!this.isAdmin && isForecastReadOnly(this.userName));
     const badgeEl = $('#forecast-username');
     if (badgeEl) {
       const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>`
@@ -10179,7 +10236,7 @@ const ForecastUI = {
     let data = buildForecastRows();
     // 非管理员只看自己名下的行；全员只读账号（计划三人等）看所有运营的预测
     // v321：实时判定只读身份（不依赖 init 时缓存的 isReadOnly），云端名单刚同步/旧缓存也能正确显示
-    const ro = this.isReadOnly || isForecastReadOnly(this.userName);
+    const ro = this.isReadOnly || !!this.embeddedReadOnly || isForecastReadOnly(this.userName);
     // v356：运营组长可见自己 + 组员的 SKU；普通运营仅自己
     if (!this.isAdmin && !ro && this.userName) {
       const visible = forecastVisibleOpNames(this.userName);

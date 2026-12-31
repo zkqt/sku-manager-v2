@@ -293,6 +293,11 @@ body { font-family: -apple-system, "Microsoft YaHei", "Segoe UI", sans-serif; ba
 .alert-item.danger { background: var(--danger-light); color: var(--danger); }
 .alert-item.warn { background: var(--warn-light); color: var(--warn); }
 .alert-item.success { background: var(--success-light); color: var(--success); }
+/* v380：可点击预警项（点击筛出对应SKU） */
+.alert-item[onclick] { cursor: pointer; transition: box-shadow .15s, filter .15s; }
+.alert-item[onclick]:hover { filter: brightness(.96); box-shadow: 0 0 0 2px rgba(0,0,0,.08); }
+.alert-item.alert-item-active { box-shadow: 0 0 0 2px var(--primary, #2563eb); font-weight: 700; }
+.alert-item.alert-clear { background: var(--surface); color: var(--text-muted); border: 1px solid var(--border); }
 
 /* 采购交期未填信息框（计划界面） */
 .buyer-unfilled-box { display: flex; gap: 8px; flex-wrap: wrap; }
