@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v388';
+const APP_CODE_VERSION = '20261228v389';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -547,6 +547,195 @@ window.showUsageGuide = showUsageGuide;
 window.editUsageGuide = editUsageGuide;
 window.saveUsageGuide = saveUsageGuide;
 window.loadUsageGuideFromCloud = loadUsageGuideFromCloud;
+
+// ===== v389：新手操作演示（每台电脑首次登录自动播放一次；右上角 📖 可随时重看）=====
+// 触发标记与版本号无关：走过/跳过之后，版本更新不会再自动弹；要重做引导时手动把 key 换掉即可
+const TOUR_SEEN_KEY = 'skuv2_tour_seen_v1';
+const TOUR_STEPS = {
+  forecast: [
+    { title: '👋 欢迎使用预测工作台', text: '花 1 分钟带你认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出；之后点右上角 <b>📖</b> 可以重看。' },
+    { sel: '#forecast-search-sku', title: '🔍 搜索 SKU', text: '输入渠道 SKU 关键词即时筛选；旁边的「📋 批量搜索」可以一次粘贴多个 SKU 一起查。' },
+    { sel: '#fc-tag-profit', title: '🏷️ 一键筛异常', text: '🔴 负利润 / 🟠 高售后 / 🟣 滞销 三个快捷筛选：点亮只看对应异常行，再点一次取消。行首的彩色小字就是这些标签。' },
+    { sel: '#fc-clear-ship-total', title: '🧹 清除筛选 / 清空发货总量', text: '「清除筛选」一键复位所有筛选条件；「清空发货总量」会批量把每一行的发货总量清空并同步云端（重传预测主表可还原）。' },
+    { el: () => document.querySelector('#forecast-mode-all'), title: '🧭 列视图：精简 / 全部列', text: '「精简」只留常用列，表格更好看；「全部列」再加上发货与交付、利润率、年底备货等列。切换只影响你的显示，不影响导出。' },
+    { sel: '#fc-col-picker-btn', title: '🧩 列设置', text: '自选显示 / 隐藏任意一列，勾选结果按你的账号记在云端，换电脑登录也跟着走。' },
+    { el: () => document.querySelector('#screen-forecast .topbar .btn-primary, #plan-forecast-host .topbar .btn-primary') || Array.from(document.querySelectorAll('.topbar .btn-primary')).find(b => /导出全表/.test(b.textContent)), title: '⬇️ 导出全表', text: '按 xlsm 模板导出 Excel（保留宏和公式）；组长还可以选「仅自己 / 全部行 / 仅修改过的行」。' },
+    { el: () => { const b = document.querySelector('.forecast-table thead th .col-filter-btn'); return b ? b.closest('th') : null; }, title: '🔎 表头筛选', text: '鼠标移到表头会出现 ▼：平台/渠道等可多选，数字列可按 大于 / 小于 / 等于 / 介于 筛选，日期列可按区间筛选。' },
+    { el: () => document.querySelector('.forecast-table thead th.frozen'), title: '📌 冻结列与框选求和', text: '左右滑动时「操作 / 渠道SKU / 运营负责人」固定在左侧；表格里按住拖选一片数字格，右下角会自动显示求和结果。' },
+    { el: () => document.querySelector('.forecast-table tbody td .stock-link') || document.querySelector('.forecast-table tbody td'), title: '📈 点击 SKU 看详情', text: '点蓝字 SKU 打开详情弹窗：关键指标（断货日期、公司级别销量…）、销量趋势图、历史销量；第二页还能看 12 月 / 1 月的发货与交付进度。' },
+    { el: () => document.querySelector('.forecast-table tbody .fc-predict-btn'), title: '🔮 预测工具', text: '点每行的「预测」按钮：按品类系数逐月递推 2701–2712 的预估值，确认后一键写入在线表（只改你自己负责的 SKU）。' },
+    { el: () => document.querySelector('.forecast-table td.fc-edit .editable'), title: '✏️ 在线编辑', text: '点带浅黄底的月份格可以直接改数，回车/失焦即保存到云端，同一 SKU 别人打开就能看到（修改后的格子会变蓝）。' },
+    { title: '🎉 就到这里', text: '常用功能都认识啦！<br>想再看一遍：点右上角 <b>📖</b>；有问题随时找小巴～<br><span style="color:#94a3b8">右下角点「完成」结束演示</span>' },
+  ],
+  plan: [
+    { title: '👋 欢迎使用计划工作台', text: '花 1 分钟认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出；右上角 <b>📖</b> 可重看。' },
+    { el: () => document.querySelector('#plan-alerts'), title: '🚨 预警条', text: '紧急缺货 / 缺货预警 / 水位偏低 / 超发货上限 / 零散不发 / 数据异动…点任意一项，下方预测表会直接筛出对应的行。' },
+    { el: () => document.querySelector('#forecast-mode-all'), title: '🧭 列视图：精简 / 全部列', text: '预测表和预测工作台是同一张表：精简视图更清爽，全部列还会多出「优先级 / 建议发货量 / 发货建议」三列发货规则。' },
+    { el: () => { const b = document.querySelector('.forecast-table thead th .col-filter-btn'); return b ? b.closest('th') : null; }, title: '🔎 表头筛选', text: '鼠标移到表头出现 ▼：多选、数字区间、日期区间都能筛；「清除筛选」一键复位。' },
+    { el: () => document.querySelector('.forecast-table tbody td .stock-link') || document.querySelector('.forecast-table tbody td'), title: '📈 点击 SKU 看详情', text: '点 SKU 看关键指标、销量趋势、历史销量，以及当月 / 次月的发货与交付进度。' },
+    { title: '🎉 就到这里', text: '计划看板常用功能都认识啦！<br>想再看一遍：点右上角 <b>📖</b>。' },
+  ],
+  operation: [
+    { title: '👋 欢迎使用运营工作台', text: '花 30 秒认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出；右上角 <b>📖</b> 可重看。' },
+    { sel: '#op-search-sku', title: '🔍 搜索 SKU', text: '输入 SKU 关键词即时筛选，旁边的 × 清空。' },
+    { el: () => document.querySelector('#screen-operation .table-toolbar > button'), title: '📋 批量搜索', text: '一次粘贴多个 SKU，快速定位要看的那几行。' },
+    { sel: '#screen-operation .btn-export', title: '⬇️ 导出表', text: '把当前筛选后的结果导出成 Excel。' },
+    { el: () => document.querySelector('#operation-table'), title: '📊 表格与表头筛选', text: '鼠标移到表头出现 ▼ 可以筛选；左右滑动看更多列。' },
+    { title: '🎉 就到这里', text: '运营工作台就这些操作啦，想再看一遍点右上角 <b>📖</b>。' },
+  ],
+  admin: [
+    { title: '👋 欢迎使用管理员控制台', text: '这里上传各张数据表并管理权限。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出。' },
+    { el: () => document.querySelector('#screen-admin .tabs'), title: '🧭 四个页签', text: '📊 数据上传 / 👥 人员管理 / 📜 历史记录 / ☁️ 数据同步——日常上传数据在第一页，名单与权限在第二页。' },
+    { el: () => document.querySelector('.upload-grid'), title: '⬆️ 数据上传区', text: '每个卡片对应一张云端表，上传成功后自动同步，运营 / 计划 / 采购端几分钟内就能拉到新数据。' },
+    { el: () => Array.from(document.querySelectorAll('#screen-admin .topbar button')).find(b => /编辑使用说明/.test(b.textContent)), title: '📖 编辑使用说明', text: '在这里维护文字版说明；各角色右上角的 📖 按钮会重新播放操作演示。' },
+    { title: '🎉 就到这里', text: '管理员常用操作就这些，随时可以再点 📖 重看。' },
+  ],
+};
+const Tour = {
+  active: false, idx: 0, role: '', steps: [], _timer: null, _keyHandler: null, _reflow: null,
+  _seen() { try { return localStorage.getItem(TOUR_SEEN_KEY) === '1'; } catch (e) { return true; } },
+  _markSeen() { try { localStorage.setItem(TOUR_SEEN_KEY, '1'); } catch (e) {} },
+  // 首次登录自动播放：等数据/表格渲染出来再开始（最多等约 8 秒），走过一次后不再触发
+  autoStart(role) {
+    if (this._seen()) return;
+    const r = role || currentRole || '';
+    const needTable = (r === 'forecast' || r === 'plan');
+    let tries = 0;
+    const tryStart = () => {
+      if (this._seen() || this.active) return;
+      if (currentRole !== r) return; // 已经切走就不再弹
+      if (needTable && tries++ < 20 && !document.querySelector('.forecast-table thead th')) { this._timer = setTimeout(tryStart, 400); return; }
+      this.start(r);
+    };
+    this._timer = setTimeout(tryStart, 900);
+  },
+  // 右上角 📖：重新播放当前角色的演示
+  replay() {
+    const r = currentRole || '';
+    if (!TOUR_STEPS[r]) { showUsageGuide(); return; }
+    this.start(r);
+  },
+  _visible(el) {
+    if (!el || !el.isConnected) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return false;
+    const st = getComputedStyle(el);
+    return st.display !== 'none' && st.visibility !== 'hidden';
+  },
+  _build(role) {
+    const raw = TOUR_STEPS[role] || [];
+    const out = [];
+    raw.forEach(s => {
+      if (!s.sel && !s.el) { out.push(s); return; }
+      let el = null;
+      try { el = typeof s.el === 'function' ? s.el() : document.querySelector(s.sel); } catch (e) { el = null; }
+      if (this._visible(el)) out.push(Object.assign({}, s, { _target: el }));
+    });
+    return out;
+  },
+  start(role) {
+    if (this.active) return;
+    const steps = this._build(role);
+    if (!steps.length) return;
+    this.role = role; this.steps = steps; this.idx = 0; this.active = true;
+    this._mount();
+    this._render();
+    this._keyHandler = (e) => {
+      if (!this.active) return;
+      if (e.key === 'Escape') { e.preventDefault(); this.finish(); }
+      else if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.next(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); this.prev(); }
+    };
+    document.addEventListener('keydown', this._keyHandler, true);
+    this._reflow = () => { if (this.active) this._place(); };
+    window.addEventListener('resize', this._reflow);
+    window.addEventListener('scroll', this._reflow, true);
+  },
+  _mount() {
+    if (document.getElementById('tour-root')) return;
+    const root = document.createElement('div');
+    root.id = 'tour-root';
+    root.innerHTML =
+      '<div class="tour-mask"></div>' +
+      '<div class="tour-spot" style="display:none"></div>' +
+      '<div class="tour-tip" style="display:none">' +
+        '<div class="tour-tip-top"><span class="tour-progress"></span><button type="button" class="tour-skip">跳过</button></div>' +
+        '<div class="tour-title"></div>' +
+        '<div class="tour-text"></div>' +
+        '<div class="tour-tip-foot"><span class="tour-hint">点击任意位置继续 →</span><span class="tour-arrows"><button type="button" class="btn-sm tour-prev">上一步</button><button type="button" class="btn-primary btn-sm tour-next">下一步</button></span></div>' +
+      '</div>';
+    document.body.appendChild(root);
+    root.querySelector('.tour-mask').addEventListener('click', () => this.next());
+    root.querySelector('.tour-skip').addEventListener('click', (e) => { e.stopPropagation(); this.finish(); });
+    root.querySelector('.tour-next').addEventListener('click', (e) => { e.stopPropagation(); this.next(); });
+    root.querySelector('.tour-prev').addEventListener('click', (e) => { e.stopPropagation(); this.prev(); });
+    root.querySelector('.tour-tip').addEventListener('click', (e) => { e.stopPropagation(); if (!e.target.closest('button')) this.next(); });
+  },
+  _render() {
+    const root = document.getElementById('tour-root');
+    if (!root) return;
+    const s = this.steps[this.idx] || {};
+    root.querySelector('.tour-progress').textContent = (this.idx + 1) + ' / ' + this.steps.length;
+    root.querySelector('.tour-title').textContent = s.title || '';
+    root.querySelector('.tour-text').innerHTML = s.text || '';
+    root.querySelector('.tour-prev').style.display = this.idx > 0 ? '' : 'none';
+    root.querySelector('.tour-next').textContent = this.idx === this.steps.length - 1 ? '完成' : '下一步';
+    if (s._target && s._target.isConnected) {
+      try { s._target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+    }
+    root.querySelector('.tour-tip').style.display = 'block';
+    this._place();
+  },
+  _place() {
+    const root = document.getElementById('tour-root');
+    if (!root || !this.active) return;
+    const s = this.steps[this.idx] || {};
+    const spot = root.querySelector('.tour-spot');
+    const tip = root.querySelector('.tour-tip');
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let hasTarget = false;
+    if (s._target && s._target.isConnected && this._visible(s._target)) {
+      const r = s._target.getBoundingClientRect();
+      if (r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw) {
+        const pad = 6;
+        spot.style.display = 'block';
+        spot.style.left = Math.max(2, r.left - pad) + 'px';
+        spot.style.top = Math.max(2, r.top - pad) + 'px';
+        spot.style.width = Math.max(10, r.width + pad * 2) + 'px';
+        spot.style.height = Math.max(10, r.height + pad * 2) + 'px';
+        hasTarget = true;
+      }
+    }
+    if (!hasTarget) spot.style.display = 'none';
+    root.classList.toggle('tour-dim', !hasTarget);
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    if (!hasTarget) {
+      tip.style.left = Math.max(12, (vw - tw) / 2) + 'px';
+      tip.style.top = Math.max(12, (vh - th) / 2) + 'px';
+      return;
+    }
+    const r = spot.getBoundingClientRect();
+    let left, top;
+    if (r.bottom + th + 16 <= vh) { top = r.bottom + 12; left = r.left + r.width / 2 - tw / 2; }
+    else if (r.top - th - 16 >= 0) { top = r.top - th - 12; left = r.left + r.width / 2 - tw / 2; }
+    else { top = Math.max(12, Math.min(vh - th - 12, r.top)); left = (r.right + tw + 14 <= vw) ? r.right + 12 : Math.max(12, r.left - tw - 12); }
+    tip.style.left = Math.max(12, Math.min(vw - tw - 12, left)) + 'px';
+    tip.style.top = Math.max(12, Math.min(vh - th - 12, top)) + 'px';
+  },
+  next() { if (!this.active) return; if (this.idx >= this.steps.length - 1) { this.finish(); return; } this.idx++; this._render(); },
+  prev() { if (!this.active || this.idx <= 0) return; this.idx--; this._render(); },
+  finish() {
+    if (!this.active) return;
+    this.active = false;
+    this._markSeen();
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    document.removeEventListener('keydown', this._keyHandler, true);
+    if (this._reflow) { window.removeEventListener('resize', this._reflow); window.removeEventListener('scroll', this._reflow, true); }
+    const root = document.getElementById('tour-root');
+    if (root && root.parentNode) root.parentNode.removeChild(root);
+  },
+};
+window.Tour = Tour;
 
 // ===== 采购页滚动条公告（管理员可编辑，实时同步云端，所有采购员共用同一份）=====
 const ANNOUNCEMENT_KEY = 'skuv2_announcement';
@@ -11761,6 +11950,8 @@ function enterWorkbench(role, name) {
   try { preloadXLSXWhenIdle(); } catch (e) {}
   // 后台自动拉取云端数据（仅当本地无云端数据表时），不阻塞登录
   maybeAutoPull();
+  // v389：每台电脑首次登录自动播放操作演示（走过/跳过一次后不再触发）
+  try { Tour.autoStart(role); } catch (e) {}
 }
 
 function getRequiredUploads(role) {
@@ -11849,6 +12040,8 @@ async function handleAdminLogin() {
     if (conf) { try { const c = JSON.parse(conf); $('#supabase-url').value = c.url || ''; $('#supabase-key').value = c.key || ''; } catch (e) {} }
     AdminUI.renderSyncTypeList();
     Screen.show('screen-admin');
+    // v389：管理员首次登录也播一次操作演示
+    try { Tour.autoStart('admin'); } catch (e) {}
     // v287：管理员进入后台后才启动轮询/共享元信息/Excel 组件预加载（不影响角色选择页首屏）
     try { Sync.startAutoRefresh(25000); } catch (e) {}
     try { loadSharedMetaOnce(); } catch (e) {}

@@ -968,3 +968,22 @@ body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move
 .fc-kpi.fc-has-tip:hover::after, .fc-kpi.fc-has-tip:hover::before { display: block; }
 /* 生产周期 / 起订量 / 箱规 小数值列：数字贴右一点，减少空隙感 */
 .forecast-table td.fc-compact { font-variant-numeric: tabular-nums; }
+
+/* ===== v389：新手操作演示（spotlight + 提示卡）===== */
+#tour-root { position: fixed; inset: 0; z-index: 99990; }
+#tour-root .tour-mask { position: absolute; inset: 0; background: transparent; cursor: pointer; }
+#tour-root.tour-dim .tour-mask { background: rgba(15, 23, 42, .5); }
+#tour-root .tour-spot { position: fixed; z-index: 99992; pointer-events: none; border-radius: 10px; border: 2px solid #38bdf8; box-shadow: 0 0 0 9999px rgba(15, 23, 42, .55), 0 0 0 4px rgba(56, 189, 248, .25); transition: left .18s ease, top .18s ease, width .18s ease, height .18s ease; }
+#tour-root .tour-tip { position: fixed; z-index: 99995; width: 340px; max-width: calc(100vw - 24px); background: #fff; border-radius: 14px; box-shadow: 0 18px 48px rgba(15, 23, 42, .28), 0 0 0 1px rgba(15, 23, 42, .06); padding: 14px 16px 12px; box-sizing: border-box; font-family: inherit; cursor: pointer; }
+#tour-root .tour-tip-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+#tour-root .tour-progress { font-size: 11px; font-weight: 700; color: #0284c7; background: #e0f2fe; border-radius: 999px; padding: 2px 9px; letter-spacing: .3px; }
+#tour-root .tour-skip { border: none; background: transparent; color: #94a3b8; font-size: 12px; cursor: pointer; padding: 2px 4px; border-radius: 6px; font-family: inherit; }
+#tour-root .tour-skip:hover { color: #475569; background: #f1f5f9; }
+#tour-root .tour-title { font-size: 15px; font-weight: 700; color: #0f172a; margin-bottom: 6px; }
+#tour-root .tour-text { font-size: 12.5px; line-height: 1.75; color: #475569; }
+#tour-root .tour-text b { color: #0f172a; }
+#tour-root .tour-tip-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+#tour-root .tour-hint { font-size: 11px; color: #94a3b8; }
+#tour-root .tour-arrows { display: inline-flex; gap: 6px; }
+#tour-root .tour-arrows button { font-family: inherit; cursor: pointer; }
+#tour-root .tour-tip .tour-next { background: #2563eb; color: #fff; border: none; }

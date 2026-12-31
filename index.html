@@ -141,7 +141,7 @@
         <div class="topbar-right">
           <span id="admin-data-status" class="data-status"></span>
           <button class="btn-sm" onclick="editUsageGuide()" title="编辑使用说明（管理员）">📖 编辑使用说明</button>
-          <button class="btn-sm" onclick="showUsageGuide()" title="查看使用说明">使用说明</button>
+          <button class="btn-sm" onclick="Tour.replay()" title="操作演示（点击重看新手引导）">📖</button>
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
       </div>
@@ -448,7 +448,7 @@
           <span id="purchase-last-update" class="data-status" style="font-size:11px"></span>
           <button class="btn-sm" onclick="PurchaseUI.changePassword()" title="修改本机登录密码">🔑 修改密码</button>
           <button class="btn-sm" onclick="Sync.pullAndRefresh()" title="从 Supabase 拉取最新数据">🔄 云端刷新</button>
-          <button class="btn-sm" onclick="showUsageGuide()" title="使用说明">📖 使用说明</button>
+          <button class="btn-sm" onclick="Tour.replay()" title="操作演示（点击重看新手引导）">📖</button>
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
       </div>
@@ -538,7 +538,7 @@
           <span id="plan-username" class="user-badge"></span>
           <span id="plan-last-update" class="data-status" style="font-size:11px"></span>
           <button class="btn-sm" onclick="Sync.pullAndRefresh()" title="从 Supabase 拉取最新数据">🔄 云端刷新</button>
-          <button class="btn-sm" onclick="showUsageGuide()" title="使用说明">📖 使用说明</button>
+          <button class="btn-sm" onclick="Tour.replay()" title="操作演示（点击重看新手引导）">📖</button>
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
       </div>
@@ -559,7 +559,7 @@
           <span id="op-last-update" class="data-status" style="font-size:11px"></span>
           <button class="btn-sm" onclick="Sync.pullAndRefresh()" title="从 Supabase 拉取最新数据">🔄 云端刷新</button>
           <button class="btn-sm btn-export" onclick="OperationUI.exportCurrent()" title="导出当前看到的运营看板（含全部筛选结果，Excel）">⬇ 导出表</button>
-          <button class="btn-sm" onclick="showUsageGuide()" title="使用说明">📖 使用说明</button>
+          <button class="btn-sm" onclick="Tour.replay()" title="操作演示（点击重看新手引导）">📖</button>
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
       </div>
@@ -584,7 +584,7 @@
           <span id="forecast-last-update" class="data-status" style="font-size:11px"></span>
           <button class="btn-sm" onclick="Sync.pullAndRefresh()" title="从 Supabase 拉取最新数据">🔄 云端刷新</button>
           <button class="btn-primary btn-sm" onclick="ForecastUI.exportAll()" title="组长导出可选仅自己/全部行/仅修改过的行；其他运营及管理员按 xlsm 模板导出；计划只读账号导出当前搜索 SKU 的在线表全部列">⬇️ 导出全表</button>
-          <button class="btn-sm" onclick="showUsageGuide()" title="使用说明">📖 使用说明</button>
+          <button class="btn-sm" onclick="Tour.replay()" title="操作演示（点击重看新手引导）">📖</button>
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
       </div>
