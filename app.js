@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v389';
+const APP_CODE_VERSION = '20261228v390';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -553,7 +553,7 @@ window.loadUsageGuideFromCloud = loadUsageGuideFromCloud;
 const TOUR_SEEN_KEY = 'skuv2_tour_seen_v1';
 const TOUR_STEPS = {
   forecast: [
-    { title: '👋 欢迎使用预测工作台', text: '花 1 分钟带你认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出；之后点右上角 <b>📖</b> 可以重看。' },
+    { title: '👋 欢迎使用预测工作台', text: '花 1 分钟带你认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，卡片右上角「跳过全部」可退出；之后点右上角 <b>📖</b> 可以重看。' },
     { sel: '#forecast-search-sku', title: '🔍 搜索 SKU', text: '输入渠道 SKU 关键词即时筛选；旁边的「📋 批量搜索」可以一次粘贴多个 SKU 一起查。' },
     { sel: '#fc-tag-profit', title: '🏷️ 一键筛异常', text: '🔴 负利润 / 🟠 高售后 / 🟣 滞销 三个快捷筛选：点亮只看对应异常行，再点一次取消。行首的彩色小字就是这些标签。' },
     { sel: '#fc-clear-ship-total', title: '🧹 清除筛选 / 清空发货总量', text: '「清除筛选」一键复位所有筛选条件；「清空发货总量」会批量把每一行的发货总量清空并同步云端（重传预测主表可还原）。' },
@@ -568,7 +568,7 @@ const TOUR_STEPS = {
     { title: '🎉 就到这里', text: '常用功能都认识啦！<br>想再看一遍：点右上角 <b>📖</b>；有问题随时找小巴～<br><span style="color:#94a3b8">右下角点「完成」结束演示</span>' },
   ],
   plan: [
-    { title: '👋 欢迎使用计划工作台', text: '花 1 分钟认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出；右上角 <b>📖</b> 可重看。' },
+    { title: '👋 欢迎使用计划工作台', text: '花 1 分钟认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，卡片右上角「跳过全部」可退出；右上角 <b>📖</b> 可重看。' },
     { el: () => document.querySelector('#plan-alerts'), title: '🚨 预警条', text: '紧急缺货 / 缺货预警 / 水位偏低 / 超发货上限 / 零散不发 / 数据异动…点任意一项，下方预测表会直接筛出对应的行。' },
     { el: () => document.querySelector('#forecast-mode-all'), title: '🧭 列视图：精简 / 全部列', text: '预测表和预测工作台是同一张表：精简视图更清爽，全部列还会多出「优先级 / 建议发货量 / 发货建议」三列发货规则。' },
     { el: () => { const b = document.querySelector('.forecast-table thead th .col-filter-btn'); return b ? b.closest('th') : null; }, title: '🔎 表头筛选', text: '鼠标移到表头出现 ▼：多选、数字区间、日期区间都能筛；「清除筛选」一键复位。' },
@@ -576,7 +576,7 @@ const TOUR_STEPS = {
     { title: '🎉 就到这里', text: '计划看板常用功能都认识啦！<br>想再看一遍：点右上角 <b>📖</b>。' },
   ],
   operation: [
-    { title: '👋 欢迎使用运营工作台', text: '花 30 秒认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出；右上角 <b>📖</b> 可重看。' },
+    { title: '👋 欢迎使用运营工作台', text: '花 30 秒认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，卡片右上角「跳过全部」可退出；右上角 <b>📖</b> 可重看。' },
     { sel: '#op-search-sku', title: '🔍 搜索 SKU', text: '输入 SKU 关键词即时筛选，旁边的 × 清空。' },
     { el: () => document.querySelector('#screen-operation .table-toolbar > button'), title: '📋 批量搜索', text: '一次粘贴多个 SKU，快速定位要看的那几行。' },
     { sel: '#screen-operation .btn-export', title: '⬇️ 导出表', text: '把当前筛选后的结果导出成 Excel。' },
@@ -584,7 +584,7 @@ const TOUR_STEPS = {
     { title: '🎉 就到这里', text: '运营工作台就这些操作啦，想再看一遍点右上角 <b>📖</b>。' },
   ],
   admin: [
-    { title: '👋 欢迎使用管理员控制台', text: '这里上传各张数据表并管理权限。<br><b>点击屏幕任意位置</b>进入下一步，右下角「跳过」可随时退出。' },
+    { title: '👋 欢迎使用管理员控制台', text: '这里上传各张数据表并管理权限。<br><b>点击屏幕任意位置</b>进入下一步，卡片右上角「跳过全部」可退出。' },
     { el: () => document.querySelector('#screen-admin .tabs'), title: '🧭 四个页签', text: '📊 数据上传 / 👥 人员管理 / 📜 历史记录 / ☁️ 数据同步——日常上传数据在第一页，名单与权限在第二页。' },
     { el: () => document.querySelector('.upload-grid'), title: '⬆️ 数据上传区', text: '每个卡片对应一张云端表，上传成功后自动同步，运营 / 计划 / 采购端几分钟内就能拉到新数据。' },
     { el: () => Array.from(document.querySelectorAll('#screen-admin .topbar button')).find(b => /编辑使用说明/.test(b.textContent)), title: '📖 编辑使用说明', text: '在这里维护文字版说明；各角色右上角的 📖 按钮会重新播放操作演示。' },
@@ -593,8 +593,11 @@ const TOUR_STEPS = {
 };
 const Tour = {
   active: false, idx: 0, role: '', steps: [], _timer: null, _keyHandler: null, _reflow: null,
-  _seen() { try { return localStorage.getItem(TOUR_SEEN_KEY) === '1'; } catch (e) { return true; } },
-  _markSeen() { try { localStorage.setItem(TOUR_SEEN_KEY, '1'); } catch (e) {} },
+  _skippedAll: false,
+  _seen() { if (this._skippedAll) return true; try { return localStorage.getItem(TOUR_SEEN_KEY) === '1'; } catch (e) { return true; } },
+  _markSeen() { this._skippedAll = true; try { localStorage.setItem(TOUR_SEEN_KEY, '1'); } catch (e) {} },
+  // v390：跳过 = 跳过所有演示（所有角色、之后登录也不再自动弹）
+  skipAll() { this._markSeen(); this.finish(); },
   // 首次登录自动播放：等数据/表格渲染出来再开始（最多等约 8 秒），走过一次后不再触发
   autoStart(role) {
     if (this._seen()) return;
@@ -659,14 +662,14 @@ const Tour = {
       '<div class="tour-mask"></div>' +
       '<div class="tour-spot" style="display:none"></div>' +
       '<div class="tour-tip" style="display:none">' +
-        '<div class="tour-tip-top"><span class="tour-progress"></span><button type="button" class="tour-skip">跳过</button></div>' +
+        '<div class="tour-tip-top"><span class="tour-progress"></span><button type="button" class="tour-skip" title="跳过全部演示，之后不再自动播放（右上角 📖 可随时重看）">跳过全部</button></div>' +
         '<div class="tour-title"></div>' +
         '<div class="tour-text"></div>' +
         '<div class="tour-tip-foot"><span class="tour-hint">点击任意位置继续 →</span><span class="tour-arrows"><button type="button" class="btn-sm tour-prev">上一步</button><button type="button" class="btn-primary btn-sm tour-next">下一步</button></span></div>' +
       '</div>';
     document.body.appendChild(root);
     root.querySelector('.tour-mask').addEventListener('click', () => this.next());
-    root.querySelector('.tour-skip').addEventListener('click', (e) => { e.stopPropagation(); this.finish(); });
+    root.querySelector('.tour-skip').addEventListener('click', (e) => { e.stopPropagation(); this.skipAll(); });
     root.querySelector('.tour-next').addEventListener('click', (e) => { e.stopPropagation(); this.next(); });
     root.querySelector('.tour-prev').addEventListener('click', (e) => { e.stopPropagation(); this.prev(); });
     root.querySelector('.tour-tip').addEventListener('click', (e) => { e.stopPropagation(); if (!e.target.closest('button')) this.next(); });
@@ -11375,16 +11378,28 @@ const ForecastUI = {
     // 其余属性按 产品 / 履约 / 责任与供应商 三组紧凑键值行展示，不再一堆等大灰块
     // v387：断货日期 hover 显示可售天数；公司级别销量 hover 显示加权月销 / 正常库存月销
     // v388：悬停浮层直接带出实际数值（加权月销 / 正常库存月销；可售天数），不用占位符
+    // v390：浮层改成白底卡片 + 两行明细（去掉 "= 计算结果"），样式更干净
     const fcTipNum = (v) => {
       if (v === '' || v == null) return '-';
       const n = parseFloat(String(v).replace(/,/g, ''));
       return isNaN(n) ? String(v) : String(Math.round(n * 100) / 100);
     };
+    const hasDays = (row.fcAvailableDays !== '' && row.fcAvailableDays != null);
+    const stockoutTip = hasDays
+      ? { title: '可售天数', rows: [['可售天数', `${row.fcAvailableDays} 天`], ['算法', '海外仓+在途 ÷ 公司级日销']] }
+      : { title: '可售天数', rows: [['当前', '暂无可用天数']] };
+    const salesTip = {
+      title: '公司级别销量构成',
+      rows: [
+        ['加权月销', fcTipNum(row.weightedSales), '× 0.6'],
+        ['正常库存月销', fcTipNum(row.monthlySales), '× 0.4'],
+      ],
+    };
     const kpis = [
-      ['断货日期', row.fcStockoutDate, (row.fcAvailableDays !== '' && row.fcAvailableDays != null) ? `可售天数 ${row.fcAvailableDays} 天（海外仓+在途 ÷ 公司级日销）` : '暂无可用天数'],
-      ['公司级别销量', companySales, `加权月销 ${fcTipNum(row.weightedSales)} × 0.6 + 正常库存月销 ${fcTipNum(row.monthlySales)} × 0.4 = ${companySales}`],
-      ['等级', row.priority, ''],
-      ['30D', row.sales30d, ''],
+      ['断货日期', row.fcStockoutDate, stockoutTip],
+      ['公司级别销量', companySales, salesTip],
+      ['等级', row.priority, null],
+      ['30D', row.sales30d, null],
     ];
     const attrGroups = [
       ['产品', [['品类', row.displayName], ['大类', row.bigCategory], ['淡旺季', fcSeasonSummary(row)], ['新品标记', row.isNewProduct], ['销售状态', row.salesStatus]]],
@@ -11393,8 +11408,14 @@ const ForecastUI = {
     ];
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
-    // v388：KPI 悬停提示改成自定义浮层（data-tip + CSS ::after），带实际数值，比原生 title 更快出、也更好看
-    const kpiHtml = kpis.map(([l, v, tip]) => `<div class="fc-kpi${tip ? ' fc-has-tip' : ''}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ''}><label>${l}</label><b>${fieldVal(v)}</b></div>`).join('');
+    // v390：KPI 悬停提示改成结构化浮层卡片（DOM 子节点，跟随元素自动定位）：标题 + 明细行（左标签 / 右数值，可选乘数）
+    const renderKpiTip = (tip) => {
+      if (!tip) return '';
+      const rows = (tip.rows || []).map(([l, v, mul]) =>
+        `<div class="fc-tip-row"><span class="fc-tip-l">${escapeHtml(String(l))}</span><b>${escapeHtml(String(v))}</b>${mul ? `<em>${escapeHtml(String(mul))}</em>` : ''}</div>`).join('');
+      return `<div class="fc-kpi-tip" role="tooltip"><div class="fc-tip-title">${escapeHtml(String(tip.title || ''))}</div>${rows}</div>`;
+    };
+    const kpiHtml = kpis.map(([l, v, tip]) => `<div class="fc-kpi${tip ? ' fc-has-tip' : ''}"${tip ? ' tabindex="0"' : ''}><label>${l}</label><b>${fieldVal(v)}</b>${renderKpiTip(tip)}</div>`).join('');
     const groupsHtml = attrGroups.map(([title, list]) =>
       `<div class="fc-kv-group"><div class="fc-kv-title">${title}</div>` +
       list.map(([l, v, tip]) => `<div class="fc-kv-row"${tip ? ` title="${escapeHtml(tip)}"` : ''}><span>${l}</span><b>${fieldVal(v)}</b></div>`).join('') + '</div>').join('');

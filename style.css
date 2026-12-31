@@ -951,21 +951,32 @@ body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move
 .fc-bubble::after { content: ''; position: absolute; left: 14px; top: 100%; border: 6px solid transparent; border-top-color: #fff; filter: drop-shadow(0 1px 0 #bae6fd); }
 .fc-bubble-wrap:hover .fc-bubble, .fc-bubble-wrap:focus .fc-bubble { display: block; }
 
-/* ===== v388：KPI 悬停浮层（显示实际数值：加权月销 / 正常库存月销 / 可售天数）+ 紧凑数值列 ===== */
+/* ===== v388/v390：KPI 悬停浮层（白底卡片 + 两行明细，不再带 "= 结果"）+ 紧凑数值列 ===== */
 .fc-kpi.fc-has-tip { position: relative; cursor: help; }
-.fc-kpi.fc-has-tip:hover { border-color: #bae6fd; background: #f0f9ff; }
-.fc-kpi.fc-has-tip::after {
-  content: attr(data-tip);
-  position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%);
-  display: none; white-space: nowrap; z-index: 40; pointer-events: none;
-  background: #0f172a; color: #f8fafc; font-size: 11px; line-height: 1.5; font-weight: 500;
-  padding: 6px 9px; border-radius: 6px; box-shadow: 0 6px 18px rgba(15,23,42,.22);
+.fc-kpi.fc-has-tip:hover, .fc-kpi.fc-has-tip:focus-visible { border-color: #bae6fd; background: #f0f9ff; outline: none; }
+.fc-kpi-tip {
+  position: absolute; left: -2px; top: calc(100% + 11px); z-index: 60;
+  min-width: 172px; padding: 9px 12px 8px;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+  box-shadow: 0 14px 30px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
+  opacity: 0; visibility: hidden; transform: translateY(-4px) scale(.97); transform-origin: 16px 0;
+  transition: opacity .16s ease, transform .16s ease, visibility .16s ease;
+  pointer-events: none; text-align: left; white-space: nowrap;
+  font-weight: 400; line-height: 1.4;
 }
-.fc-kpi.fc-has-tip::before {
-  content: ''; position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%);
-  display: none; border: 5px solid transparent; border-bottom-color: #0f172a; z-index: 41; pointer-events: none;
+.fc-kpi-tip::before {
+  content: ''; position: absolute; left: 15px; top: -5px; width: 8px; height: 8px;
+  background: #fff; border-left: 1px solid #e2e8f0; border-top: 1px solid #e2e8f0;
+  transform: rotate(45deg);
 }
-.fc-kpi.fc-has-tip:hover::after, .fc-kpi.fc-has-tip:hover::before { display: block; }
+.fc-kpi.fc-has-tip:hover .fc-kpi-tip, .fc-kpi.fc-has-tip:focus-visible .fc-kpi-tip {
+  opacity: 1; visibility: visible; transform: translateY(0) scale(1);
+}
+.fc-kpi-tip .fc-tip-title { font-size: 10.5px; font-weight: 700; color: #94a3b8; letter-spacing: .4px; margin-bottom: 5px; }
+.fc-kpi-tip .fc-tip-row { display: flex; align-items: baseline; gap: 8px; margin-top: 3px; }
+.fc-kpi-tip .fc-tip-row .fc-tip-l { color: #64748b; font-size: 11.5px; margin-right: auto; }
+.fc-kpi-tip .fc-tip-row b { color: #0f172a; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fc-kpi-tip .fc-tip-row em { color: #94a3b8; font-size: 11px; font-style: normal; font-variant-numeric: tabular-nums; }
 /* 生产周期 / 起订量 / 箱规 小数值列：数字贴右一点，减少空隙感 */
 .forecast-table td.fc-compact { font-variant-numeric: tabular-nums; }
 
@@ -977,8 +988,9 @@ body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move
 #tour-root .tour-tip { position: fixed; z-index: 99995; width: 340px; max-width: calc(100vw - 24px); background: #fff; border-radius: 14px; box-shadow: 0 18px 48px rgba(15, 23, 42, .28), 0 0 0 1px rgba(15, 23, 42, .06); padding: 14px 16px 12px; box-sizing: border-box; font-family: inherit; cursor: pointer; }
 #tour-root .tour-tip-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 #tour-root .tour-progress { font-size: 11px; font-weight: 700; color: #0284c7; background: #e0f2fe; border-radius: 999px; padding: 2px 9px; letter-spacing: .3px; }
-#tour-root .tour-skip { border: none; background: transparent; color: #94a3b8; font-size: 12px; cursor: pointer; padding: 2px 4px; border-radius: 6px; font-family: inherit; }
-#tour-root .tour-skip:hover { color: #475569; background: #f1f5f9; }
+/* v390：跳过按钮加大点击区、做成明确的按钮；语义=跳过全部演示（之后不再自动弹） */
+#tour-root .tour-skip { border: 1px solid #e2e8f0; background: #f8fafc; color: #64748b; font-size: 12px; cursor: pointer; padding: 3px 10px; border-radius: 999px; font-family: inherit; line-height: 1.5; }
+#tour-root .tour-skip:hover { color: #334155; background: #eef2f7; border-color: #cbd5e1; }
 #tour-root .tour-title { font-size: 15px; font-weight: 700; color: #0f172a; margin-bottom: 6px; }
 #tour-root .tour-text { font-size: 12.5px; line-height: 1.75; color: #475569; }
 #tour-root .tour-text b { color: #0f172a; }
