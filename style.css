@@ -956,7 +956,7 @@ body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move
 .fc-kpi.fc-has-tip:hover, .fc-kpi.fc-has-tip:focus-visible { border-color: #bae6fd; background: #f0f9ff; outline: none; }
 .fc-kpi-tip {
   position: absolute; left: -2px; top: calc(100% + 11px); z-index: 60;
-  min-width: 172px; padding: 9px 12px 8px;
+  min-width: 210px; max-width: 260px; padding: 9px 12px 8px;
   background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
   box-shadow: 0 14px 30px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
   opacity: 0; visibility: hidden; transform: translateY(-4px) scale(.97); transform-origin: 16px 0;

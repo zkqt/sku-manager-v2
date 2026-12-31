@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v391';
+const APP_CODE_VERSION = '20261228v392';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -11440,10 +11440,10 @@ const ForecastUI = {
       return isNaN(n) ? String(v) : String(Math.round(n * 100) / 100);
     };
     const hasDays = (row.fcAvailableDays !== '' && row.fcAvailableDays != null);
-    const stockoutTip = {
-      title: '断货日期',
-      rows: [['可售天数', hasDays ? `${row.fcAvailableDays} 天` : '暂无可用天数']],
-    };
+    // v392：恢复 v390 的两行口径——可售天数 + 算法说明（v391 去掉后又加回来）
+    const stockoutTip = hasDays
+      ? { title: '可售天数', rows: [['可售天数', `${row.fcAvailableDays} 天`], ['算法', '海外仓+在途 ÷ 公司级日销']] }
+      : { title: '可售天数', rows: [['当前', '暂无可用天数']] };
     const salesTip = {
       title: '公司级别销量构成',
       rows: [
