@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v382';
+const APP_CODE_VERSION = '20261228v383';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -3933,6 +3933,15 @@ function buildForecastRows() {
   const editsIdx = fcBuildEditsIndex();
   // v329：渠道1 同 SKU 跨全平台分组（年底备货量是渠道1全部平台的总备货量）
   const ch1Groups = new Map();
+  // v383：计划看板（嵌入预测表）发货规则列——建议发货量 / 发货建议标签 / 优先级
+  // 5 键从计划合并数据取 planShipMetrics（与顶部预警、原发货看板同一套口径）
+  const shipIdx = new Map();
+  try {
+    (Merger.getMergedData() || []).forEach(mrow => {
+      const k5 = fcFiveKey(mrow);
+      if (k5 && !shipIdx.has(k5)) shipIdx.set(k5, planShipMetrics(mrow));
+    });
+  } catch (e) {}
   main.forEach(r => {
     const k = forecastKey(r);
     const p = p6Map.get(k) || p6Map6.get(forecastSixKey(r)) || {};
@@ -4004,6 +4013,21 @@ function buildForecastRows() {
     const ops5 = opsMap5.get(fcFiveKey(r)) || {};
     merged.p6OnShelfDate = ops5.date || '';
     merged.p6OnShelfQty = ops5.qty || '';
+    // v383：发货规则三列（仅计划看板嵌入态显示，预测工作台不显示）
+    const sm = shipIdx.get(fcFiveKey(r));
+    if (sm) {
+      merged._shipQty = sm.shipQty > 0 ? sm.shipQty : '';
+      merged._shipPriority = sm.priority || '';
+      const st = [];
+      if (sm.level === '紧急缺货' || sm.level === '缺货预警') st.push('<span class="ship-tag st-urgent">缺货</span>');
+      if (sm.priority === '优先发') st.push('<span class="ship-tag st-first">优先发</span>');
+      else if (sm.priority === '缓发') st.push('<span class="ship-tag st-slow">缓发</span>');
+      if (sm.scattered) st.push('<span class="ship-tag st-scatter">零散不发</span>');
+      if (sm.overCap) st.push('<span class="ship-tag st-cap">需审批</span>');
+      merged._shipTags = st.join(' ');
+    } else {
+      merged._shipQty = ''; merged._shipPriority = ''; merged._shipTags = '';
+    }
     merged.fcFormulaSuggest = fc.suggest;
     merged.fcFormulaNote = fc.note;
     const idx = out.length;
@@ -9613,6 +9637,7 @@ const FC_NUM_FIELDS = new Set([
   'nextWaitContainer', 'nextLoading', 'nextWaitShip', 'nextShipped', 'nextDeliveryQty', 'nextRemainingDelivery',
   'domesticOrder', 'afterSalesRate', 'fcYearEndQty', 'fcFormulaSuggest',
   'fcOverseasDays', 'fcAvailableDays', 'aged180Stock', 'p6OnShelfQty', // v378：上架数量支持框选求和
+  '_shipQty', // v383：建议发货量（计划看板列）支持框选求和
   ...FUTURE_MONTHS.map(m => 'p' + m),
   ...HIST_MONTHS.map(m => 'h' + m), ...HIST2_MONTHS.map(m => 'h' + m),
 ]);
@@ -10040,9 +10065,14 @@ const FORECAST_COLS_CORE = [
   { f: 'channel', l: '渠道', filter: 'multi', filterKey: 'channel' },
   { f: 'channelSku', l: '渠道SKU', freeze: true, click: 'sku' },
   { f: 'opManager', l: '运营负责人', freeze: true, filter: 'multi', filterKey: 'op-manager' },
+  // v383：发货规则列（仅计划看板嵌入态显示）：优先级（原发货看板列迁回）
+  { f: '_shipPriority', l: '优先级', embedOnly: true, filter: 'multi', filterKey: 'priority' },
   ...FUTURE_MONTHS.map(m => ({ f: 'p' + m, l: m, edit: true, month: true })),
   { f: 'forecastNote', l: '预测备注', edit: true },
   { f: 'coverNode', l: '覆盖时间节点', edit: true },
+  // v383：发货规则列（仅计划看板嵌入态显示）：建议发货量（150天水位缺口）+ 发货建议标签
+  { f: '_shipQty', l: '建议发货量', embedOnly: true, compact: true, filter: 'numeric', filterKey: 'ship-qty' },
+  { f: '_shipTags', l: '发货建议', embedOnly: true, minW: 130 },
   { f: 'shipTotal', l: '发货总量', edit: true },
   { f: 'shipNote', l: '发货备注', edit: true },
 ];
@@ -10520,8 +10550,9 @@ const ForecastUI = {
     this.renderTable();
     const cnt = $('#fc-col-picker-count');
     if (cnt) {
-      const total = (mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE).length;
-      cnt.textContent = `已隐藏 ${list.length}/${total}`;
+      const baseList = (mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE).filter(c => !c.embedOnly || this.embeddedReadOnly);
+      const shownHidden = list.filter(f => baseList.some(c => c.f === f)).length;
+      cnt.textContent = `已隐藏 ${shownHidden}/${baseList.length}`;
     }
   },
   showAllCols() {
@@ -10560,13 +10591,16 @@ const ForecastUI = {
     const panel = $('#fc-col-picker'); if (!panel) return;
     fcSyncDetailColLabels(); // v381：列设置清单里的「1月…(T)」标签跟随上传月份
     const mode = this.viewMode;
-    const base = mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
+    // v383：列设置同样隐藏 embedOnly（计划看板专属）列，避免预测工作台出现无效勾选项
+    const base = (mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE)
+      .filter(c => !c.embedOnly || this.embeddedReadOnly);
     const hidden = this._getHiddenCols(mode);
+    const hiddenCount = hidden.filter(f => base.some(c => c.f === f)).length;
     const items = base.map(c => {
       const on = !hidden.includes(c.f);
       return `<label title="${escapeHtml(c.l)}"><input type="checkbox" data-col="${escapeHtml(c.f)}" ${on ? 'checked' : ''} onchange="ForecastUI.setColVisible(this.getAttribute('data-col'), this.checked)"><span>${escapeHtml(c.l)}</span></label>`;
     }).join('');
-    panel.innerHTML = `<div class="fc-col-picker-head"><strong>${mode === 'all' ? '全部列' : '精简'} · 列设置</strong><span id="fc-col-picker-count">已隐藏 ${hidden.length}/${base.length}</span><button type="button" class="fc-col-picker-x" onclick="ForecastUI.closeColPicker()" title="关闭">✕</button></div>
+    panel.innerHTML = `<div class="fc-col-picker-head"><strong>${mode === 'all' ? '全部列' : '精简'} · 列设置</strong><span id="fc-col-picker-count">已隐藏 ${hiddenCount}/${base.length}</span><button type="button" class="fc-col-picker-x" onclick="ForecastUI.closeColPicker()" title="关闭">✕</button></div>
       <div class="fc-col-picker-actions"><button type="button" class="btn-sm" onclick="ForecastUI.showAllCols()" title="清除本视图的隐藏设置，恢复显示全部列">全部显示</button><span>勾选=显示，取消=隐藏</span></div>
       <div class="fc-col-picker-list">${items}</div>
       <div class="fc-col-picker-note">仅影响你自己页面的显示（按账号存本机并同步云端，换电脑登录同账号自动恢复），不影响导出；精简/全部列分别记忆。</div>`;
@@ -10586,8 +10620,8 @@ const ForecastUI = {
     // v330：列设置——按当前视图的隐藏清单过滤后再做发货分组收起
     const allBaseCols = this.viewMode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE;
     const hiddenSet = new Set(this._getHiddenCols(this.viewMode));
-    // v352：货品ID / 计划名字只在计划人员（全员只读）登录时显示
-    const baseCols = allBaseCols.filter(c => !hiddenSet.has(c.f) && (!c.planOnly || this.isReadOnly));
+    // v352：货品ID / 计划名字只在计划人员（全员只读）登录时显示；v383：发货规则列只在计划看板嵌入态显示
+    const baseCols = allBaseCols.filter(c => !hiddenSet.has(c.f) && (!c.planOnly || this.isReadOnly) && (!c.embedOnly || this.embeddedReadOnly));
     // 列设置按钮显示已隐藏数量
     const pickerBtn = $('#fc-col-picker-btn');
     if (pickerBtn) pickerBtn.textContent = hiddenSet.size ? `🧩 列设置（已隐藏 ${hiddenSet.size}）` : '🧩 列设置';
@@ -10694,6 +10728,9 @@ const ForecastUI = {
           const edited = row._edited && Object.prototype.hasOwnProperty.call(row._edited, c.f);
           const cellCls = edited ? 'editable fc-edited' : 'editable';
           html += `<td${tdAttr}><span class="${cellCls}" onclick="ForecastUI.startEdit(${ri}, '${c.f}', this)" title="点击编辑（自动保存云端）">${escapeHtml(val) || '<span style="color:#bbb">—</span>'}</span></td>`;
+        } else if (c.f === '_shipTags') {
+          // v383：发货建议标签（HTML 片段，内容由代码生成）
+          html += `<td${tdAttr}>${val || ''}</td>`;
         } else {
           html += `<td${tdAttr} title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
         }
@@ -11206,6 +11243,8 @@ const FORECAST_MULTI_FILTERS = [
   { col: 'status', prop: 'statusFilter', field: 'salesStatus', label: '销售状态' },
   // v324：公式备注筛选（数据源为 buildForecastRows() 计算后的值）
   { col: 'formula-note', prop: 'formulaNoteFilter', field: 'fcFormulaNote', label: '公式备注' },
+  // v383：优先级（计划看板专属列，来源 planShipMetrics）
+  { col: 'priority', prop: 'priorityFilter', field: '_shipPriority', label: '优先级' },
 ];
 // idPrefix 传 'ForecastUI'：mixin 内部据此拼全局对象名（面板 onclick 用 ForecastUI.clearMultiFilter），
 // 拼面板 id 与 data-header-filter 前缀也统一为 ForecastUI-xxx，与表头渲染保持一致。
@@ -11222,6 +11261,8 @@ const FORECAST_NUM_FILTERS = [
   // v363：海外仓可售天数 / 海外仓+在途可售天数（buildForecastRows 计算值，数值筛选）
   { col: 'overseas-days', prop: 'overseasDaysFilter', field: 'fcOverseasDays' },
   { col: 'available-days', prop: 'availableDaysFilter', field: 'fcAvailableDays' },
+  // v383：建议发货量（计划看板专属列）
+  { col: 'ship-qty', prop: 'shipQtyFilter', field: '_shipQty' },
 ];
 Object.assign(ForecastUI, numericFilterMixin('ForecastUI', FORECAST_NUM_FILTERS, 'renderTable'));
 ForecastUI.clearAllNumFilters = function () {
