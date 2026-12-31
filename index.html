@@ -220,7 +220,7 @@
           </div>
           <div class="upload-zone" data-filetype="platform6">
             <h3>📊 6平台表（属性/历史/财务/库存/交付字段 · 独立云端表）</h3>
-            <p class="upload-desc">只上传这些列：平台/渠道/渠道SKU/货品ID/是否FBA/是否组合/是否PO产品/国家/显示名称/大类/新品标记/销售状态/是否偏仓/优先级/采购员/运营负责人/计划负责人/接单·计划后可取消天数；30d/加权月销/正常库存月销；2025-1–2026-12 历史销量；海外仓总库存/在途/国内处理/国内实仓库存；在库可售天数/在库+在途可售天数；本月发货目标/待装柜/装柜中/待发货/已发货/交付数量/剩余交付/物流未处理、下月发货目标；生产周期/起订量/箱规/累计利润率/实时利润率/预估利润率/最新gmw/未收订单；年底备货备注/售后率。按 渠道+SKU+FBA+组合+PO+国家 匹配回灌（只补主表空缺）。整表覆盖，独立分片存储，不覆盖销量大表/预测主表。</p>
+            <p class="upload-desc">只上传这些列：平台/渠道/渠道SKU/货品ID/是否FBA/是否组合/是否PO产品/国家/显示名称/大类/新品标记/销售状态/是否偏仓/优先级/采购员/运营负责人/计划负责人/接单·计划后可取消天数；30d/加权月销/正常库存月销；2025-1–2026-12 历史销量；海外仓总库存/在途/国内处理/国内实仓库存；在库可售天数/在库+在途可售天数；本月发货目标/待装柜/装柜中/待发货/已发货/交付数量/剩余交付/物流未处理、下月发货目标；生产周期/起订量/箱规/公司级利润/最新gmw/未收订单；年底备货备注/售后率（v381：累计/实时/预估利润率三列已合并为「公司级利润」，负利润打标也看这一列）。按 渠道+SKU+FBA+组合+PO+国家 匹配回灌（只补主表空缺）。整表覆盖，独立分片存储，不覆盖销量大表/预测主表。</p>
             <label class="file-label">
               <input type="file" accept=".xlsx,.xls,.xlsm" onchange="AdminUI.handleUpload('platform6', this.files[0])">
               <span class="btn-primary btn-sm">选择文件</span>
@@ -234,15 +234,9 @@
             <button type="button" class="btn-primary btn-sm" style="margin-top:8px" onclick="AdminUI.openYearEndQtyModal()" title="打开年底备货量上传窗口（上传/查看/清空）">📥 年底备货量窗口</button>
             <span class="upload-status" id="status-year_end_qty"></span>
           </div>
-          <div class="upload-zone" data-filetype="walmart">
-            <h3>🛒 沃尔玛目标（管理员上传 · 陈雨微 1月发货目标）</h3>
-            <p class="upload-desc">上传含「渠道 / 渠道SKU / 是否FBA / 是否组合 / 1月发货目标（T）」的 Excel。按这四键精确匹配（不做模糊包含），只覆盖陈雨微名下预测行的 1月目标；其他运营、其他渠道不受影响。</p>
-            <button type="button" class="btn-primary btn-sm" style="margin-top:8px" onclick="AdminUI.openWalmartModal()" title="打开沃尔玛目标上传窗口（上传/查看/清空）">📥 沃尔玛窗口</button>
-            <span class="upload-status" id="status-walmart"></span>
-          </div>
           <div class="upload-zone" data-filetype="delivery">
             <h3>📦 <span id="delivery-card-title">本月整体交付明细</span>（管理员上传，同步云端）</h3>
-            <p class="upload-desc">发货目标/交付/装柜/物流数据，上传后全站自动同步</p>
+            <p class="upload-desc">发货目标/交付/装柜/物流数据，上传后全站自动同步。上传后预测表「N月…(T)」7 列（发货目标/待装柜/装柜中/待发货/已发货/交付数量/剩余交付）按 渠道+渠道SKU+是否FBA+是否组合+目的国家 匹配；渠道1 目的仓类型=平台仓→陈雨微，海外仓→洪静芬。</p>
             <label class="file-label">
               <input type="file" accept=".xlsx,.xls" onchange="AdminUI.handleUpload('delivery', this.files[0])">
               <span class="btn-primary btn-sm">选择文件</span>
@@ -615,7 +609,7 @@
           <button type="button" class="search-clear" onclick="ForecastUI.clearSkuFilter()" title="清除">×</button>
         </div>
         <button type="button" class="btn-sm" onclick="openSkuBatchModal('ForecastUI')" title="批量粘贴 SKU 搜索">📋 批量搜索</button>
-        <button type="button" id="fc-tag-profit" class="btn-sm fc-tag-btn" onclick="ForecastUI.toggleTagFilter('profit')" title="仅看预估利润率为负的行">🔴 负利润</button>
+        <button type="button" id="fc-tag-profit" class="btn-sm fc-tag-btn" onclick="ForecastUI.toggleTagFilter('profit')" title="仅看公司级利润为负的行">🔴 负利润</button>
         <button type="button" id="fc-tag-after" class="btn-sm fc-tag-btn" onclick="ForecastUI.toggleTagFilter('after')" title="仅看高售后的行">🟠 高售后</button>
         <button type="button" id="fc-tag-slow" class="btn-sm fc-tag-btn" onclick="ForecastUI.toggleTagFilter('slow')" title="仅看库龄大于180库存(T-2)有数值的滞销行">🟣 滞销</button>
         <button type="button" class="btn-sm" onclick="ForecastUI.clearAllFilters()" title="清除全部筛选">清除筛选</button>
