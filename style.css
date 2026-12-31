@@ -862,3 +862,46 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
   .forecast-table th, .forecast-table td { padding-left: 3px; padding-right: 3px; font-size: 11px; }
   .forecast-table th.fc-op-col, .forecast-table td.fc-op-col { padding-left: 2px; padding-right: 2px; }
 }
+
+/* ===== v384：趋势图悬浮浮层 + SKU 弹窗两页（销量与属性 / 发货与交付）===== */
+.fc-trend-svg-scroll { position: relative; overflow: visible; }
+.fc-trend-hit { cursor: crosshair; }
+.fc-chart-tip { position: absolute; z-index: 30; pointer-events: none; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.16); padding: 8px 12px; font-size: 12px; color: #334155; min-width: 168px; }
+.fc-chart-tip-m { font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+.fc-chart-tip-row { display: flex; align-items: center; gap: 6px; line-height: 1.9; white-space: nowrap; }
+.fc-chart-tip-row b { margin-left: auto; padding-left: 16px; font-variant-numeric: tabular-nums; color: #0f172a; }
+.fc-ct-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.fc-ct-hist { background: #2563eb; }
+.fc-ct-fut { background: #ea580c; }
+.fc-dt-tabs { display: flex; gap: 6px; margin: 0 0 12px; border-bottom: 1px solid var(--border, #e2e8f0); padding-bottom: 8px; }
+.fc-dt-tab { border: 1px solid var(--border, #e2e8f0); background: #fff; color: #475569; border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; font-family: inherit; }
+.fc-dt-tab.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.fc-ship-deliv { display: flex; flex-direction: column; gap: 14px; }
+.fc-ship-month { border: 1px solid var(--border, #e2e8f0); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.fc-ship-mtitle { font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 8px; }
+.fc-ship-mtag { font-size: 11px; color: #64748b; font-weight: 400; margin-left: 4px; }
+.fc-ship-rowline { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.fc-ship-cat { width: 30px; flex: none; font-size: 12px; color: #64748b; }
+.fc-ship-barwrap { flex: 1; min-width: 100px; }
+.fc-ship-bar { display: flex; height: 16px; background: #eef2f7; border-radius: 3px; overflow: hidden; }
+.fc-sb-seg { height: 100%; }
+.fc-sb-buy { background: #1a73e8; }
+.fc-sb-pend { background: #cbd5e1; }
+.fc-sb-cab { background: #4b5563; }
+.fc-sb-ship { background: #111827; }
+.fc-ship-legend { width: 212px; flex: none; display: flex; flex-direction: column; gap: 1px; font-size: 11px; color: #475569; }
+.fc-ship-leg { display: flex; align-items: center; gap: 6px; line-height: 1.7; }
+.fc-ship-leg b { margin-left: auto; font-variant-numeric: tabular-nums; color: #0f172a; }
+.fc-sq { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
+.fc-sq-outline { border: 1px solid #94a3b8; background: #fff; }
+.fc-sq-buy { background: #1a73e8; }
+.fc-sq-pend { background: #cbd5e1; }
+.fc-sq-cab { background: #4b5563; }
+.fc-sq-ship { background: #111827; }
+.fc-ship-note { font-size: 11px; color: #64748b; margin-top: 6px; text-align: right; }
+.fc-ship-empty { font-size: 12px; color: #94a3b8; padding: 8px 0; }
+.fc-ship-deliv-tip { font-size: 11px; color: #64748b; margin: 10px 0 0; }
+@media (max-width: 600px) {
+  .fc-ship-rowline { flex-wrap: wrap; }
+  .fc-ship-legend { width: 100%; }
+}

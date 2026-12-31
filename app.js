@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v383';
+const APP_CODE_VERSION = '20261228v384';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -10286,8 +10286,7 @@ function fcHistTrendSvg(row, otherSeries) {
   const otherDots = others.map(s => s.series.filter(d => d.v != null && d.i < n).map(d =>
     `<circle cx="${x(d.i).toFixed(1)}" cy="${y(d.v).toFixed(1)}" r="2" fill="#94a3b8" stroke="#fff" stroke-width="0.8"><title>${escapeHtml(s.label)} 在线预估 ${d.m}：${d.v}</title></circle>`).join('')).join('');
   // v314/v315：历史最高/最低销量点与数值直接标在图上；最低排除当月（当月未过完，销量不全）
-  const peak = histNums.length ? histNums.reduce((a, b) => b.v > a.v ? b : a) : null;
-  const curHistMonth = String(M_NOW.year).slice(-2) + MM(M_NOW.month);
+  const peak = histNums.length ? histNums.reduce((a, b) => b.v > a.v ? b : a) : null;  const curHistMonth = String(M_NOW.year).slice(-2) + MM(M_NOW.month);
   const troughPool = histNums.filter(d => d.m !== curHistMonth);
   const troughNums = troughPool.length ? troughPool : histNums;
   const trough = troughNums.length ? troughNums.reduce((a, b) => b.v < a.v ? b : a) : null;
@@ -10309,15 +10308,128 @@ function fcHistTrendSvg(row, otherSeries) {
     trough ? `历史最低 ${trough.v}（${trough.m}）` : '',
     futSum != null ? `在线预估合计 ${Math.round(futSum * 10) / 10}（${futNums[0].m}–${futNums[futNums.length - 1].m}）` : ''
   ].filter(Boolean).join(' · ');
+  // v384：鼠标移动到节点/月份上显示浮层（历史销量（实际）+ 在线实时预估），替代浏览器原生 title
+  const colStep = n > 1 ? (W - L - R) / (n - 1) : (W - L - R);
+  const hitRects = shown.map(d => {
+    const cx = x(d.i), rx = Math.max(L - 6, cx - colStep / 2), rw = Math.max(6, Math.min(W - R, cx + colStep / 2) - rx);
+    const hv = (!d.fut && d.v != null) ? String(d.v) : '';
+    const fv = (d.fut && d.v != null) ? String(d.v) : '';
+    return `<rect class="fc-trend-hit" x="${rx.toFixed(1)}" y="${T - 8}" width="${rw.toFixed(1)}" height="${Math.max(8, baseY - T + 10).toFixed(1)}" fill="transparent" pointer-events="all" data-m="${escapeHtml(d.m)}" data-hist="${escapeHtml(hv)}" data-fut="${escapeHtml(fv)}" onmouseenter="ForecastUI.fcTrendHover(event,this)" onmousemove="ForecastUI.fcTrendHover(event,this)" onmouseleave="ForecastUI.fcTrendLeave()"/>`;
+  }).join('');
   return `<div class="fc-trend-wrap">
     <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span>${others.length ? '<span class="fc-leg-item"><i class="fc-leg-other"></i>其他平台预估（渠道1）</span>' : ''}<span class="fc-leg-hint">红点=历史最高 · 绿点=历史最低（不含当月）</span></div>
-    <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${otherDots}${marks}</svg></div>
+    <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${otherDots}${marks}${hitRects}</svg><div class="fc-chart-tip" style="display:none"></div></div>
     <div class="fc-trend-summary">${escapeHtml(summary)}</div>
   </div>`;
 }
 
+// v384：SKU 详情弹窗第 2 页——当月 / 次月「发货与交付情况」横向条形（采购：目标 vs 已交；物流：未处理+装柜+已发走）
+function fcShipNum(v) {
+  if (v === '' || v == null) return null;
+  const n = parseFloat(String(v).replace(/,/g, ''));
+  return isNaN(n) ? null : n;
+}
+function fcShipFmt(n) {
+  if (n == null) return '—';
+  return (Math.round(n * 10) / 10).toLocaleString('en-US', { maximumFractionDigits: 1 });
+}
+function fcShipDeliveryHtml(row) {
+  const months = [
+    {
+      label: MONTH_NOW, tag: 'T-2', hasPending: true,
+      target: row.augTarget, delivery: row.deliveryQty, remaining: row.remainingDelivery,
+      pending: row.logisticsPending, waitContainer: row.waitContainer, loading: row.loading,
+      waitShip: row.waitShip, shipped: row.shipped,
+    },
+    {
+      label: MONTH_NEXT, tag: 'T', hasPending: false,
+      target: row.nextMonthTarget, delivery: row.nextDeliveryQty, remaining: row.nextRemainingDelivery,
+      pending: '', waitContainer: row.nextWaitContainer, loading: row.nextLoading,
+      waitShip: row.nextWaitShip, shipped: row.nextShipped,
+    },
+  ];
+  const blocks = months.map(mo => {
+    const t = fcShipNum(mo.target), d = fcShipNum(mo.delivery), rem = fcShipNum(mo.remaining);
+    const pend = mo.hasPending ? fcShipNum(mo.pending) : null;
+    const wc = fcShipNum(mo.waitContainer), ld = fcShipNum(mo.loading), ws = fcShipNum(mo.waitShip), sh = fcShipNum(mo.shipped);
+    const cabValues = [wc, ld, ws].filter(v => v != null);
+    const cab = cabValues.length ? cabValues.reduce((a, b) => a + b, 0) : null; // 物流装柜 = 待装柜+装柜中+待发货
+    const hasAny = [t, d, pend, cab, sh].some(v => v != null);
+    const head = `<div class="fc-ship-mtitle">${mo.label} 发货与交付 <span class="fc-ship-mtag">${mo.tag}</span></div>`;
+    if (!hasAny) return `<div class="fc-ship-month">${head}<div class="fc-ship-empty">暂无 ${mo.label} 发货与交付数据（未上传对应交付明细或未匹配到此 SKU）</div></div>`;
+    const logiSum = (pend || 0) + (cab || 0) + (sh || 0);
+    const base = Math.max(t || 0, d || 0, logiSum, 1);
+    const w = (v) => v == null ? 0 : Math.max(0, Math.min(100, (v / base) * 100));
+    const sq = (cls) => `<i class="fc-sq ${cls}"></i>`;
+    // 采购行：整条按目标/已交最大值为基准，蓝色=采购已交
+    const buyRow = `<div class="fc-ship-rowline">
+      <div class="fc-ship-cat">采购</div>
+      <div class="fc-ship-barwrap"><div class="fc-ship-bar"><div class="fc-sb-seg fc-sb-buy" style="width:${w(d)}%" title="采购已交（交付数量）：${fcShipFmt(d)}"></div></div></div>
+      <div class="fc-ship-legend">
+        <span class="fc-ship-leg" title="本月发货目标：${fcShipFmt(t)}">${sq('fc-sq-outline')}<span>本月发货目标</span><b>${fcShipFmt(t)}</b></span>
+        <span class="fc-ship-leg" title="采购已交：${fcShipFmt(d)}（供应商本月已交付数量）">${sq('fc-sq-buy')}<span>采购已交</span><b>${fcShipFmt(d)}</b></span>
+      </div>
+    </div>`;
+    // 物流行：采购已交 = 未处理 + 装柜 + 已发走
+    const segs = [];
+    if (mo.hasPending) segs.push(`<div class="fc-sb-seg fc-sb-pend" style="width:${w(pend)}%" title="物流未处理：${fcShipFmt(pend)}（尚未处理的物流）"></div>`);
+    segs.push(`<div class="fc-sb-seg fc-sb-cab" style="width:${w(cab)}%" title="物流装柜：${fcShipFmt(cab)}（正在装柜、待发货的量：待装柜+装柜中+待发货）"></div>`);
+    segs.push(`<div class="fc-sb-seg fc-sb-ship" style="width:${w(sh)}%" title="本月已发走：${fcShipFmt(sh)}（已发货数量）"></div>`);
+    const logiLegs = [
+      `<span class="fc-ship-leg" title="采购已交：${fcShipFmt(d)}">${sq('fc-sq-buy')}<span>采购已交</span><b>${fcShipFmt(d)}</b></span>`,
+      mo.hasPending ? `<span class="fc-ship-leg" title="物流未处理：${fcShipFmt(pend)}">${sq('fc-sq-pend')}<span>物流未处理</span><b>${fcShipFmt(pend)}</b></span>` : '',
+      `<span class="fc-ship-leg" title="物流装柜：${fcShipFmt(cab)}（正在装柜、待发货的量）">${sq('fc-sq-cab')}<span>物流装柜</span><b>${fcShipFmt(cab)}</b></span>`,
+      `<span class="fc-ship-leg" title="本月已发走：${fcShipFmt(sh)}（已发货数量）">${sq('fc-sq-ship')}<span>本月已发走</span><b>${fcShipFmt(sh)}</b></span>`,
+    ].filter(Boolean).join('');
+    const logiRow = `<div class="fc-ship-rowline">
+      <div class="fc-ship-cat">物流</div>
+      <div class="fc-ship-barwrap"><div class="fc-ship-bar">${segs.join('')}</div></div>
+      <div class="fc-ship-legend">${logiLegs}</div>
+    </div>`;
+    const rate = (t != null && t > 0 && d != null) ? (' · 交付进度 ' + (Math.round(d / t * 1000) / 10) + '%') : '';
+    const sub = `<div class="fc-ship-note">剩余交付 ${fcShipFmt(rem)}${rate}</div>`;
+    return `<div class="fc-ship-month">${head}${buyRow}${logiRow}${sub}</div>`;
+  }).join('');
+  return `<div class="fc-ship-deliv">${blocks}</div>
+    <p class="fc-ship-deliv-tip">说明：采购已交 = 交付数量；物流装柜 = 待装柜 + 装柜中 + 待发货；本月已发走 = 已发货。鼠标移到色条上可看数值说明。</p>`;
+}
+
 const ForecastUI = {
   userName: '', filteredData: [], isAdmin: false,
+  // v384：趋势图悬浮浮层（鼠标移到节点/月份 → 显示该月历史销量与实际、在线实时预估）
+  fcTrendHover(ev, el) {
+    const host = el && el.closest ? el.closest('.fc-trend-svg-scroll') : null;
+    if (!host) return;
+    let tip = host.querySelector('.fc-chart-tip');
+    if (!tip) return;
+    const m = el.getAttribute('data-m') || '';
+    const hv = el.getAttribute('data-hist') || '';
+    const fv = el.getAttribute('data-fut') || '';
+    tip.innerHTML = `<div class="fc-chart-tip-m">${escapeHtml(m)}</div>`
+      + `<div class="fc-chart-tip-row"><i class="fc-ct-dot fc-ct-hist"></i><span>历史销量（实际）</span><b>${hv === '' ? '—' : escapeHtml(hv)}</b></div>`
+      + `<div class="fc-chart-tip-row"><i class="fc-ct-dot fc-ct-fut"></i><span>运营预测</span><b>${fv === '' ? '—' : escapeHtml(fv)}</b></div>`;
+    tip.style.display = 'block';
+    const rect = host.getBoundingClientRect();
+    const px = ev.clientX - rect.left + host.scrollLeft;
+    const py = ev.clientY - rect.top + host.scrollTop;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = px + 14, top = py - th - 12;
+    if (left + tw > host.scrollWidth - 4) left = px - tw - 14;
+    if (top < 0) top = py + 18;
+    tip.style.left = Math.max(0, left) + 'px';
+    tip.style.top = Math.max(0, top) + 'px';
+  },
+  fcTrendLeave() {
+    document.querySelectorAll('.fc-chart-tip').forEach(t => { t.style.display = 'none'; });
+  },
+  // v384：SKU 详情弹窗页签切换（第 1 页：关键属性+销量趋势；第 2 页：12月/1月发货与交付）
+  skuDetailTab(i) {
+    [0, 1].forEach(k => {
+      const p = document.getElementById('fc-dt-pane-' + k);
+      if (p) p.style.display = (k === i) ? '' : 'none';
+    });
+    document.querySelectorAll('.fc-dt-tab').forEach(b => b.classList.toggle('active', b.getAttribute('data-pane') === String(i)));
+  },
   currentPage: 0, viewMode: 'core', skuSearch: '', editing: null, skuBatchSet: null,
   tagFilter: { profit: false, after: false, slow: false }, // v298/v332：负利润/高售后/滞销标签筛选（可同时开，取交集）
   shipGroupOpen: false, // v302：全部列视图 7 个发货/交付列分组（默认收起）
@@ -10951,13 +11063,13 @@ const ForecastUI = {
           }).join('') + `</tr>`).join('') +
         `</tbody></table></div>`
       : '';
-    const body = `
-      <div style="margin-bottom:14px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
+    const headHtml = `<div style="margin-bottom:10px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
         <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
         <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} · ${escapeHtml(row.opManager || '')}</span>
         <!-- v349：仅当预估表与 6平台表运营不一致时，显示匹配前主表里的原运营名 -->
         ${row._origOpManager ? `<span style="color:var(--text-muted);font-size:11px;margin-left:10px">上一个预估运营：${escapeHtml(row._origOpManager)}</span>` : ''}
-      </div>
+      </div>`;
+    const pane0 = `
       <h4 style="margin:0 0 10px;font-size:14px">关键属性</h4>
       <div class="fc-attr-grid">${sixHtml}</div>
       <h4 style="margin:0 0 10px;font-size:14px">历史销量 2025-1 – 2026-12 · 在线实时预估</h4>
@@ -10967,6 +11079,14 @@ const ForecastUI = {
       <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">断货日期=当天+可售天数；可售天数=(海外仓总库存+在途)/公司级日销；</p>
       <p style="font-size:11px;color:var(--text-muted);margin:4px 0 0">上架日期=可售天数&lt;30 ? 当天+60 : 断货日期</p>
       ${othHtml}`;
+    // v384：弹窗分两页——第 1 页销量与属性，第 2 页当月/次月发货与交付（采购/物流条形图）
+    const body = headHtml + `
+      <div class="fc-dt-tabs">
+        <button type="button" class="fc-dt-tab active" data-pane="0" onclick="ForecastUI.skuDetailTab(0)">📈 销量与属性</button>
+        <button type="button" class="fc-dt-tab" data-pane="1" onclick="ForecastUI.skuDetailTab(1)">🚚 发货与交付（${MONTH_NOW} / ${MONTH_NEXT}）</button>
+      </div>
+      <div id="fc-dt-pane-0">${pane0}</div>
+      <div id="fc-dt-pane-1" style="display:none">${fcShipDeliveryHtml(row)}</div>`;
     Modal.show('SKU 详情 · ' + (row.channelSku || ''), body);
   },
 
