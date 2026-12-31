@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v385';
+const APP_CODE_VERSION = '20261228v386';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -357,6 +357,47 @@ const Modal = {
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = bodyHtml;
     $('#modal-overlay').style.display = 'flex';
+    this._resetPos();   // v386：每次打开回到居中
+    this._bindDrag();   // v386：标题栏可按住拖动弹窗
+  },
+  // v386：弹窗拖动——按住标题栏拖，第一次拖动时把 box 改成 fixed 定位（原本是 flex 居中）
+  _resetPos() {
+    const box = document.querySelector('#modal-overlay .modal-box');
+    if (box) { box.style.position = ''; box.style.left = ''; box.style.top = ''; box.style.margin = ''; }
+  },
+  _bindDrag() {
+    const box = document.querySelector('#modal-overlay .modal-box');
+    if (!box) return;
+    const header = box.querySelector('.modal-header');
+    if (!header || header._dragBound) return;
+    header._dragBound = true;
+    header.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('button')) return; // 关闭按钮不触发拖动
+      const r = box.getBoundingClientRect();
+      box.style.position = 'fixed';
+      box.style.margin = '0';
+      box.style.left = r.left + 'px';
+      box.style.top = r.top + 'px';
+      const startX = e.clientX, startY = e.clientY, ox = r.left, oy = r.top;
+      document.body.classList.add('modal-dragging');
+      const onMove = (ev) => {
+        const w = box.offsetWidth, h = box.offsetHeight;
+        let nx = ox + (ev.clientX - startX), ny = oy + (ev.clientY - startY);
+        nx = Math.max(4 - w + 60, Math.min(nx, window.innerWidth - 60));
+        ny = Math.max(4, Math.min(ny, window.innerHeight - 44));
+        box.style.left = nx + 'px';
+        box.style.top = ny + 'px';
+      };
+      const onUp = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        document.body.classList.remove('modal-dragging');
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+      e.preventDefault();
+    });
   },
   close() {
     $('#modal-overlay').style.display = 'none';
@@ -10331,7 +10372,7 @@ function fcHistTrendSvg(row, otherSeries) {
     <circle class="fc-cross-dot" r="4.2" fill="#2563eb" stroke="#fff" stroke-width="2"/>
   </g>`;
   return `<div class="fc-trend-wrap">
-    <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span>${others.length ? '<span class="fc-leg-item"><i class="fc-leg-other"></i>其他平台预估（渠道1）</span>' : ''}<span class="fc-leg-hint">红点=历史最高 · 绿点=历史最低（不含当月）</span></div>
+    <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span>${others.length ? '<span class="fc-leg-item"><i class="fc-leg-other"></i>其他平台预估（渠道1）</span>' : ''}</div>
     <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${otherDots}${marks}${cross}${hitRects}</svg><div class="fc-chart-tip" style="display:none"></div></div>
     <div class="fc-trend-summary">${escapeHtml(summary)}</div>
   </div>`;
@@ -10403,11 +10444,12 @@ function fcShipDeliveryHtml(row) {
       <div class="fc-ship-legend">${logiLegs}</div>
     </div>`;
     const rate = (t != null && t > 0 && d != null) ? (' · 交付进度 ' + (Math.round(d / t * 1000) / 10) + '%') : '';
-    const sub = `<div class="fc-ship-note">剩余交付 ${fcShipFmt(rem)}${rate}</div>`;
+    // v386：发货进度 = 已发货 / 本月发货目标
+    const shipRate = (t != null && t > 0 && sh != null) ? (' · 发货进度 ' + (Math.round(sh / t * 1000) / 10) + '%') : '';
+    const sub = `<div class="fc-ship-note">剩余交付 ${fcShipFmt(rem)}${rate}${shipRate}</div>`;
     return `<div class="fc-ship-month">${head}${buyRow}${logiRow}${sub}</div>`;
   }).join('');
-  return `<div class="fc-ship-deliv">${blocks}</div>
-    <p class="fc-ship-deliv-tip">说明：物流条长度 = 采购已交（交付数量）；物流装柜 = 待装柜 + 装柜中 + 待发货；本月已发走 = 已发货。鼠标移到色条上可看数值说明。</p>`;
+  return `<div class="fc-ship-deliv">${blocks}</div>`;
 }
 
 const ForecastUI = {
@@ -10638,13 +10680,29 @@ const ForecastUI = {
   _getHiddenCols(mode) {
     if (!this._hiddenCols) this._hiddenCols = {};
     if (this._hiddenCols[mode]) return this._hiddenCols[mode];
+    const valid = new Set((mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE).map(c => c.f));
+    // v386：v385 的默认只有在「本机没存过」时才生效，老账号本机早存过旧偏好 → 默认没生效。
+    // 改成按账号打标记：标记不是 v386 时，一律先把默认隐藏列套上并把标记写上（只做一次，之后用户自己的勾选为准）
+    const markKey = 'fc_colpref_default_v_' + (this.userName || '_');
+    let mark = '';
+    try { mark = localStorage.getItem(markKey) || ''; } catch (e) { mark = ''; }
+    if (mark !== 'v386') {
+      this._hiddenCols[mode] = FC_DEFAULT_HIDDEN_COLS.filter(f => valid.has(f));
+      if (!this._colDefaultPendingPush) {
+        this._colDefaultPendingPush = true;
+        try { localStorage.setItem(markKey, 'v386'); } catch (e) {}
+        ['core', 'all'].forEach(m => { try { localStorage.setItem(this._hiddenKey(m), JSON.stringify(FC_DEFAULT_HIDDEN_COLS)); } catch (e) {} });
+        // 稍后把新默认推到云端（等 Sync 就绪），并阻止本轮云端旧偏好覆盖本次默认
+        setTimeout(() => { if (typeof Sync !== 'undefined' && Sync.enabled) this._pushMyColPref(); }, 2000);
+      }
+      return this._hiddenCols[mode];
+    }
     let raw = null;
     try { raw = localStorage.getItem(this._hiddenKey(mode)); } catch (e) { raw = null; }
     let arr = [];
-    if (raw == null) arr = FC_DEFAULT_HIDDEN_COLS.slice(); // v385：首次打开（无本机记录）用默认隐藏列
+    if (raw == null) arr = FC_DEFAULT_HIDDEN_COLS.slice();
     else { try { arr = JSON.parse(raw || '[]'); } catch (e) { arr = []; } }
     if (!Array.isArray(arr)) arr = [];
-    const valid = new Set((mode === 'all' ? FORECAST_COLS_ALL : FORECAST_COLS_CORE).map(c => c.f));
     this._hiddenCols[mode] = arr.filter(f => valid.has(f));
     return this._hiddenCols[mode];
   },
@@ -10669,6 +10727,8 @@ const ForecastUI = {
   async _loadCloudColPref() {
     const user = this.userName;
     if (!user || typeof Sync === 'undefined' || !Sync.enabled || !Sync.client) return;
+    // v386：先把新默认隐藏列套上（本账号首次进入），这样下面的云端旧偏好不会把默认顶掉
+    try { this._getHiddenCols('core'); } catch (e) {}
     const seq = this._colPrefLocalSeq;
     try {
       const prefs = await Sync.pullMyColPref(user);
@@ -10686,6 +10746,7 @@ const ForecastUI = {
         all: norm(prefs.all, new Set(FORECAST_COLS_ALL.map(c => c.f)))
       };
       const cur = { core: this._getHiddenCols('core'), all: this._getHiddenCols('all') };
+      if (this._colDefaultPendingPush) return; // v386：本轮刚套用新默认，远端旧偏好不覆盖，稍后由本机推上去
       const same = ['core', 'all'].every(m =>
         cloud[m].length === cur[m].length && cloud[m].every((f, i) => f === cur[m][i]));
       if (same) return;
@@ -11086,9 +11147,9 @@ const ForecastUI = {
       ['30D', row.sales30d],
     ];
     const attrGroups = [
-      ['产品', [['品类', row.displayName], ['大类', row.bigCategory], ['货品ID', row.goodsId], ['淡旺季', fcSeasonSummary(row)], ['新品标记', row.isNewProduct]]],
-      ['履约', [['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country], ['是否偏仓', row.isBiasWarehouse]]],
-      ['责任 / 供应商', [['采购员', row.priorityBuyer], ['计划负责人', row.planManager], ['供应商ID', wlSupplier], ['供应商状态', wlStatus]]],
+      ['产品', [['品类', row.displayName], ['大类', row.bigCategory], ['淡旺季', fcSeasonSummary(row)], ['新品标记', row.isNewProduct]]],
+      ['属性', [['是否FBA', row.isFba], ['是否组合', row.isCombo], ['是否PO', row.isPo], ['国家', row.country], ['是否偏仓', row.isBiasWarehouse]]],
+      ['负责人', [['采购员', row.priorityBuyer], ['计划负责人', row.planManager], ['供应商ID', wlSupplier], ['供应商状态', wlStatus]]],
     ];
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
@@ -11117,9 +11178,11 @@ const ForecastUI = {
           }).join('') + `</tr>`).join('') +
         `</tbody></table></div>`
       : '';
+    // v386：标题行——渠道/负责人去掉中间的点，货品ID 从属性组挪到标题同一行
     const headHtml = `<div style="margin-bottom:10px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
         <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
-        <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} · ${escapeHtml(row.opManager || '')}</span>
+        <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} ${escapeHtml(row.opManager || '')}</span>
+        ${row.goodsId ? `<span class="fc-head-gid" style="color:var(--text-muted);font-size:12px;margin-left:10px">货品ID <b style="color:#334155;font-weight:600">${escapeHtml(row.goodsId)}</b></span>` : ''}
         <!-- v349：仅当预估表与 6平台表运营不一致时，显示匹配前主表里的原运营名 -->
         ${row._origOpManager ? `<span style="color:var(--text-muted);font-size:11px;margin-left:10px">上一个预估运营：${escapeHtml(row._origOpManager)}</span>` : ''}
       </div>`;

@@ -923,13 +923,20 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .fc-ship-bar.fc-bar-track { background: #f1f5f9; }
 .fc-logi-track { height: 100%; border-radius: 3px; overflow: hidden; }
 .fc-logi-segs { display: flex; height: 100%; }
-.fc-sb-pend { background: #cbd5e1; }
-.fc-sb-cab { background: #f59e0b; }
-.fc-sb-ship { background: #10b981; }
-.fc-sq-pend { background: #cbd5e1; }
-.fc-sq-cab { background: #f59e0b; }
-.fc-sq-ship { background: #10b981; }
+.fc-sb-pend { background: #e2e8f0; }
+.fc-sb-cab { background: #5eead4; }
+.fc-sb-ship { background: #0d9488; }
+.fc-sq-pend { background: #e2e8f0; }
+.fc-sq-cab { background: #5eead4; }
+.fc-sq-ship { background: #0d9488; }
 @media (max-width: 640px) {
   .fc-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fc-kv-groups { grid-template-columns: 1fr; }
 }
+
+/* ===== v386：弹窗可拖动 + 标题栏 cursor ===== */
+#modal-overlay .modal-box.dragging { transition: none; }
+#modal-overlay .modal-header { cursor: move; user-select: none; -webkit-user-select: none; }
+#modal-overlay .modal-header button { cursor: pointer; }
+body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move; }
+.fc-head-gid b { font-weight: 600; }
