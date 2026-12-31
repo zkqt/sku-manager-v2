@@ -950,3 +950,21 @@ body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move
 .fc-bubble { display: none; position: absolute; left: -8px; bottom: 22px; width: max-content; max-width: 300px; white-space: normal; background: #fff; color: #475569; border: 1px solid #bae6fd; border-radius: 12px; padding: 8px 12px; font-size: 11px; line-height: 1.9; font-weight: 400; box-shadow: 0 8px 22px rgba(14,116,144,.16); z-index: 20; text-align: left; }
 .fc-bubble::after { content: ''; position: absolute; left: 14px; top: 100%; border: 6px solid transparent; border-top-color: #fff; filter: drop-shadow(0 1px 0 #bae6fd); }
 .fc-bubble-wrap:hover .fc-bubble, .fc-bubble-wrap:focus .fc-bubble { display: block; }
+
+/* ===== v388：KPI 悬停浮层（显示实际数值：加权月销 / 正常库存月销 / 可售天数）+ 紧凑数值列 ===== */
+.fc-kpi.fc-has-tip { position: relative; cursor: help; }
+.fc-kpi.fc-has-tip:hover { border-color: #bae6fd; background: #f0f9ff; }
+.fc-kpi.fc-has-tip::after {
+  content: attr(data-tip);
+  position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%);
+  display: none; white-space: nowrap; z-index: 40; pointer-events: none;
+  background: #0f172a; color: #f8fafc; font-size: 11px; line-height: 1.5; font-weight: 500;
+  padding: 6px 9px; border-radius: 6px; box-shadow: 0 6px 18px rgba(15,23,42,.22);
+}
+.fc-kpi.fc-has-tip::before {
+  content: ''; position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%);
+  display: none; border: 5px solid transparent; border-bottom-color: #0f172a; z-index: 41; pointer-events: none;
+}
+.fc-kpi.fc-has-tip:hover::after, .fc-kpi.fc-has-tip:hover::before { display: block; }
+/* 生产周期 / 起订量 / 箱规 小数值列：数字贴右一点，减少空隙感 */
+.forecast-table td.fc-compact { font-variant-numeric: tabular-nums; }
