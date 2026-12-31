@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v392';
+const APP_CODE_VERSION = '20261228v393';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -11440,12 +11440,11 @@ const ForecastUI = {
       return isNaN(n) ? String(v) : String(Math.round(n * 100) / 100);
     };
     const hasDays = (row.fcAvailableDays !== '' && row.fcAvailableDays != null);
-    // v392：恢复 v390 的两行口径——可售天数 + 算法说明（v391 去掉后又加回来）
+    // v393：浮层去掉重复标题，字更小更紧凑——可售天数就直接给值 + 一行小字口径；销量两项并列
     const stockoutTip = hasDays
-      ? { title: '可售天数', rows: [['可售天数', `${row.fcAvailableDays} 天`], ['算法', '海外仓+在途 ÷ 公司级日销']] }
-      : { title: '可售天数', rows: [['当前', '暂无可用天数']] };
+      ? { rows: [['可售天数', `${row.fcAvailableDays} 天`], '海外仓+在途 ÷ 公司级日销'] }
+      : { rows: [['可售天数', '暂无可用天数']] };
     const salesTip = {
-      title: '公司级别销量构成',
       rows: [
         ['加权月销', fcTipNum(row.weightedSales), '× 0.6'],
         ['正常库存月销', fcTipNum(row.monthlySales), '× 0.4'],
@@ -11464,12 +11463,17 @@ const ForecastUI = {
     ];
     const hist = HIST2_MONTHS.concat(HIST_MONTHS).map(m => [m, row['h' + m]]);
     const fieldVal = (v) => (v === '' || v == null) ? '-' : escapeHtml(v);
-    // v390：KPI 悬停提示改成结构化浮层卡片（DOM 子节点，跟随元素自动定位）：标题 + 明细行（左标签 / 右数值，可选乘数）
+    // v390：KPI 悬停提示改成结构化浮层卡片（DOM 子节点，跟随元素自动定位）
+    // v393：无标题版（不重复 KPI 名）；rows 里的字符串 = 一行浅灰说明小字
     const renderKpiTip = (tip) => {
       if (!tip) return '';
-      const rows = (tip.rows || []).map(([l, v, mul]) =>
-        `<div class="fc-tip-row"><span class="fc-tip-l">${escapeHtml(String(l))}</span><b>${escapeHtml(String(v))}</b>${mul ? `<em>${escapeHtml(String(mul))}</em>` : ''}</div>`).join('');
-      return `<div class="fc-kpi-tip" role="tooltip"><div class="fc-tip-title">${escapeHtml(String(tip.title || ''))}</div>${rows}</div>`;
+      const rows = (tip.rows || []).map(r => {
+        if (typeof r === 'string') return `<div class="fc-tip-note">${escapeHtml(r)}</div>`;
+        const [l, v, mul] = r;
+        return `<div class="fc-tip-row"><span class="fc-tip-l">${escapeHtml(String(l))}</span><b>${escapeHtml(String(v))}</b>${mul ? `<em>${escapeHtml(String(mul))}</em>` : ''}</div>`;
+      }).join('');
+      const title = tip.title ? `<div class="fc-tip-title">${escapeHtml(String(tip.title))}</div>` : '';
+      return `<div class="fc-kpi-tip" role="tooltip">${title}${rows}</div>`;
     };
     const kpiHtml = kpis.map(([l, v, tip]) => `<div class="fc-kpi${tip ? ' fc-has-tip' : ''}"${tip ? ' tabindex="0"' : ''}><label>${l}</label><b>${fieldVal(v)}</b>${renderKpiTip(tip)}</div>`).join('');
     const groupsHtml = attrGroups.map(([title, list]) =>

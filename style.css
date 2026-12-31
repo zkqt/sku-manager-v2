@@ -956,7 +956,7 @@ body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move
 .fc-kpi.fc-has-tip:hover, .fc-kpi.fc-has-tip:focus-visible { border-color: #bae6fd; background: #f0f9ff; outline: none; }
 .fc-kpi-tip {
   position: absolute; left: -2px; top: calc(100% + 11px); z-index: 60;
-  min-width: 210px; max-width: 260px; padding: 9px 12px 8px;
+  width: max-content; max-width: 240px; padding: 7px 10px;
   background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
   box-shadow: 0 14px 30px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .06);
   opacity: 0; visibility: hidden; transform: translateY(-4px) scale(.97); transform-origin: 16px 0;
@@ -972,11 +972,13 @@ body.modal-dragging { user-select: none; -webkit-user-select: none; cursor: move
 .fc-kpi.fc-has-tip:hover .fc-kpi-tip, .fc-kpi.fc-has-tip:focus-visible .fc-kpi-tip {
   opacity: 1; visibility: visible; transform: translateY(0) scale(1);
 }
-.fc-kpi-tip .fc-tip-title { font-size: 10.5px; font-weight: 700; color: #94a3b8; letter-spacing: .4px; margin-bottom: 5px; }
-.fc-kpi-tip .fc-tip-row { display: flex; align-items: baseline; gap: 8px; margin-top: 3px; }
-.fc-kpi-tip .fc-tip-row .fc-tip-l { color: #64748b; font-size: 11.5px; margin-right: auto; }
-.fc-kpi-tip .fc-tip-row b { color: #0f172a; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.fc-kpi-tip .fc-tip-row em { color: #94a3b8; font-size: 11px; font-style: normal; font-variant-numeric: tabular-nums; }
+.fc-kpi-tip .fc-tip-title { font-size: 10px; font-weight: 700; color: #94a3b8; letter-spacing: .4px; margin-bottom: 4px; }
+.fc-kpi-tip .fc-tip-row { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; }
+.fc-kpi-tip .fc-tip-row:first-child { margin-top: 0; }
+.fc-kpi-tip .fc-tip-row .fc-tip-l { color: #94a3b8; font-size: 10.5px; margin-right: auto; }
+.fc-kpi-tip .fc-tip-row b { color: #0f172a; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fc-kpi-tip .fc-tip-row em { color: #94a3b8; font-size: 10px; font-style: normal; font-variant-numeric: tabular-nums; }
+.fc-kpi-tip .fc-tip-note { color: #a3aebd; font-size: 10px; margin-top: 3px; line-height: 1.35; }
 /* 生产周期 / 起订量 / 箱规 小数值列：数字贴右一点，减少空隙感 */
 .forecast-table td.fc-compact { font-variant-numeric: tabular-nums; }
 
