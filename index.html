@@ -542,24 +542,10 @@
           <button class="btn-sm" onclick="Screen.show('screen-role')">退出</button>
         </div>
       </div>
-      <div class="tabs" id="plan-view-tabs">
-        <div class="tab active" data-pview="ship" onclick="PlanUI.switchView('ship')">📋 发货看板</div>
-        <div class="tab" data-pview="forecast" onclick="PlanUI.switchView('forecast')">🔮 预测视图</div>
-      </div>
-      <div id="plan-view-ship" style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <!-- v382：发货看板已下线；原顶部预警条（紧急缺货/缺货预警/水位偏低/超发货上限/零散不发/数据异动/需补订单）
+           迁到预测视图上方，点击预警项直接筛下方预测表（只影响计划看板，预测工作台不受影响） -->
+      <div id="plan-view-forecast" style="display:flex;flex:1;min-height:0;flex-direction:column">
         <div id="plan-alerts" class="alerts-bar"></div>
-        <div id="plan-buyer-unfilled" class="alerts-bar" style="padding-top:0"></div>
-        <div class="table-toolbar">
-          <div class="search-wrap">
-            <input type="text" id="plan-search-sku" placeholder="🔍 搜索SKU" oninput="PlanUI.renderOverview()">
-            <button type="button" class="search-clear" onclick="PlanUI.clearSkuFilter()" title="清除">×</button>
-          </div>
-          <button type="button" class="btn-sm" style="margin-left:6px" onclick="openSkuBatchModal('PlanUI')" title="批量粘贴 SKU 搜索">📋 批量搜索</button>
-        </div>
-        <div id="plan-table" class="data-table-wrap"></div>
-        <div id="plan-pagination" class="pagination-wrap"></div>
-      </div>
-      <div id="plan-view-forecast" style="display:none;flex:1;min-height:0;flex-direction:column">
         <div id="plan-forecast-host" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
       </div>
     </div>

@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v381';
+const APP_CODE_VERSION = '20261228v382';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -318,6 +318,10 @@ const Screen = {
     window.scrollTo(0, 0);
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
+    // v382：离开计划看板（退出/切别的角色）时把预测表还给预测工作台，并清掉预警筛选与只读态
+    if (id !== 'screen-plan' && typeof PlanUI !== 'undefined' && typeof ForecastUI !== 'undefined') {
+      try { PlanUI.releaseEmbed(); } catch (e) {}
+    }
     // v324：退出到角色选择页时清空所有筛选/搜索状态，避免换账号继承上一个账号的筛选
     if (id === 'screen-role') {
       try { clearAllFilterDomInputs(); } catch (e) {}
@@ -8786,57 +8790,100 @@ function numericFilterMixin(idPrefix, filterDefs, renderFnName) {
 
 const PlanUI = {
   userName: '', currentPage: 0, filteredData: [], isAdmin: false,
-  currentView: 'ship', // v380：ship=发货看板 / forecast=预测视图
+  currentView: 'forecast', // v382：发货看板已下线，计划看板固定为预测视图
   _fcHomeParent: null, _fcHomeNext: null, // v380：预测 embed-body 的原始位置，切回时归位
+  alertFilter: '', // v380/v382：预警快速筛选（在预测视图上生效，筛的是预测表）
 
-  // v380：点击顶部预警项→切回发货看板并按对应档位筛选；再点一次或点清除→还原
+  // v382：点击预警项→把对应的计划行算成 5 键集合交给预测表筛选（只影响计划看板嵌入态）；
+  // 再点一次或点「清除预警筛选」还原。原发货看板已下线。
   applyAlertFilter(key) {
     this.alertFilter = (this.alertFilter === key) ? '' : key;
     this.currentPage = 0;
-    if (this.currentView !== 'ship') this.switchView('ship');
-    else { this.renderOverview(); this.renderAlerts(); }
+    this._syncForecastAlert();
+    this.renderAlerts();
+    if (typeof ForecastUI !== 'undefined' && ForecastUI.userName) {
+      ForecastUI.currentPage = 0;
+      ForecastUI.renderTable();
+    }
   },
 
-  // v380：计划看板两个视图切换。预测视图把预测窗口的表格整块搬过来并强制只读，
+  // v382：清除预警筛选（skipRender=true 时由调用方自行重绘，如预测工具条「清除筛选」）
+  clearAlertFilter(skipRender) {
+    if (!this.alertFilter) return;
+    this.alertFilter = '';
+    this._syncForecastAlert();
+    this.renderAlerts();
+    if (!skipRender && typeof ForecastUI !== 'undefined' && ForecastUI.userName) {
+      ForecastUI.currentPage = 0;
+      ForecastUI.renderTable();
+    }
+  },
+
+  // v382：把当前预警档位换算成 5 键集合（渠道SKU+渠道+是否组合+国家+是否FBA），写入 ForecastUI.planAlertKeys
+  _syncForecastAlert() {
+    if (typeof ForecastUI === 'undefined') return;
+    const f = this.alertFilter;
+    if (!f) { ForecastUI.planAlertKeys = null; ForecastUI.planAlertLabel = ''; return; }
+    const labels = { urgent: '紧急缺货', warn: '缺货预警', low: '水位偏低', overCap: '超发货上限', scattered: '零散不发' };
+    const keys = new Set();
+    Merger.getMergedData().forEach(r => {
+      const m = planShipMetrics(r);
+      let hit = false;
+      if (f === 'urgent') hit = m.level === '紧急缺货';
+      else if (f === 'warn') hit = m.level === '缺货预警';
+      else if (f === 'low') hit = m.level === '水位偏低';
+      else if (f === 'overCap') hit = !!m.overCap;
+      else if (f === 'scattered') hit = !!m.scattered;
+      if (hit) { const k = fcFiveKey(r); if (k) keys.add(k); }
+    });
+    ForecastUI.planAlertKeys = keys;
+    ForecastUI.planAlertLabel = labels[f] || '';
+  },
+
+  // v380：计划看板打开预测视图（v382 起是唯一视图）：把预测窗口的表格整块搬过来并强制只读，
   // ForecastUI 的 DOM id 全部保留（内联 onclick 跟着节点走），渲染逻辑零改动。
   switchView(view) {
-    this.currentView = view;
+    this.currentView = 'forecast';
+    // 旧版遗留的双视图 tab（若页面是旧缓存仍带 tabs/ship 容器）保持兼容，不报错
     document.querySelectorAll('#plan-view-tabs .tab').forEach(t => {
-      t.classList.toggle('active', t.getAttribute('data-pview') === view);
+      t.classList.toggle('active', t.getAttribute('data-pview') === 'forecast');
     });
     const ship = $('#plan-view-ship'), fcView = $('#plan-view-forecast'), body = $('#forecast-embed-body');
-    if (view === 'forecast') {
-      if (ship) ship.style.display = 'none';
-      if (fcView) fcView.style.display = 'flex';
-      if (body) {
-        if (!this._fcHomeParent && body.parentElement && body.parentElement.id !== 'plan-forecast-host') {
-          this._fcHomeParent = body.parentElement;
-          this._fcHomeNext = body.nextElementSibling;
-        }
-        const host = $('#plan-forecast-host');
-        if (host && body.parentElement !== host) host.appendChild(body);
+    if (ship) ship.style.display = 'none';
+    if (fcView) fcView.style.display = 'flex';
+    if (body) {
+      if (!this._fcHomeParent && body.parentElement && body.parentElement.id !== 'plan-forecast-host') {
+        this._fcHomeParent = body.parentElement;
+        this._fcHomeNext = body.nextElementSibling;
       }
-      // 用计划人员身份初始化预测表（只读：隐藏操作列/写入口、看全部运营的预测）
-      if (typeof ForecastUI !== 'undefined') {
-        ForecastUI.userName = this.userName;
-        ForecastUI.isAdmin = false;
-        ForecastUI.embeddedReadOnly = true;
-        ForecastUI._applyReadOnlyUi();
-        const clr = $('#fc-clear-ship-total'); if (clr) clr.style.display = 'none';
-        requestAnimationFrame(() => ForecastUI.renderTable());
-      }
-    } else {
-      if (fcView) fcView.style.display = 'none';
-      if (ship) ship.style.display = 'flex';
-      // 归位：把预测表搬回预测窗口，避免留在计划看板里影响运营/管理员登录后的预测窗口
-      if (body && this._fcHomeParent && body.parentElement !== this._fcHomeParent) {
-        if (this._fcHomeNext && this._fcHomeNext.parentElement === this._fcHomeParent) this._fcHomeParent.insertBefore(body, this._fcHomeNext);
-        else this._fcHomeParent.appendChild(body);
-      }
-      if (typeof ForecastUI !== 'undefined') ForecastUI.embeddedReadOnly = false;
-      this.renderOverview();
-      this.renderAlerts();
+      const host = $('#plan-forecast-host');
+      if (host && body.parentElement !== host) host.appendChild(body);
     }
+    // 用计划人员身份初始化预测表（只读：隐藏操作列/写入口、看全部运营的预测）
+    if (typeof ForecastUI !== 'undefined') {
+      ForecastUI.userName = this.userName;
+      ForecastUI.isAdmin = false;
+      ForecastUI.embeddedReadOnly = true;
+      ForecastUI._applyReadOnlyUi();
+      const clr = $('#fc-clear-ship-total'); if (clr) clr.style.display = 'none';
+      requestAnimationFrame(() => ForecastUI.renderTable());
+    }
+    this.renderAlerts();
+  },
+
+  // v382：把预测表整块还给预测工作台（离开计划看板/退出登录时由 Screen.show 调用），并清掉预警筛选与只读态
+  releaseEmbed() {
+    const body = $('#forecast-embed-body');
+    if (body && this._fcHomeParent && body.parentElement !== this._fcHomeParent) {
+      if (this._fcHomeNext && this._fcHomeNext.parentElement === this._fcHomeParent) this._fcHomeParent.insertBefore(body, this._fcHomeNext);
+      else this._fcHomeParent.appendChild(body);
+    }
+    if (typeof ForecastUI !== 'undefined') {
+      ForecastUI.embeddedReadOnly = false;
+      ForecastUI.planAlertKeys = null;
+      ForecastUI.planAlertLabel = '';
+    }
+    this.alertFilter = '';
   },
 
   init(userName) {
@@ -8847,14 +8894,15 @@ const PlanUI = {
     this.augTargetFilter = null; this.deliveryQtyFilter = null; this.remainingDeliveryFilter = null;
     this.sepOnShelfFilter = null; this.sepDeliverableFilter = null; this.nextBatchQtyFilter = null;
     this.shipQtyFilter = null; // v379：切换账号时重置建议发货量筛选
-    this.alertFilter = ''; // v380：切换账号时重置预警快速筛选
-    this.currentView = 'ship'; // v380：默认显示发货看板
+    this.alertFilter = ''; // v380/v382：切换账号时重置预警快速筛选
+    this.currentView = 'forecast'; // v382：发货看板已下线
     PLAN_MULTI_FILTERS.forEach(d => this[d.prop] = new Set());
     const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
     $('#plan-username').innerHTML = escapeHtml(userName) + badge;
     this.renderLastUpdate();
-    // 异步渲染主表格，避免进入工作台时长时间白屏
-    requestAnimationFrame(() => { this.renderOverview(); this.renderAlerts(); });
+    // v382：直接进预测视图（原发货看板不再渲染），并同步预警筛选状态
+    if (typeof ForecastUI !== 'undefined') { ForecastUI.planAlertKeys = null; ForecastUI.planAlertLabel = ''; }
+    this.switchView('forecast');
   },
 
   // 自动刷新专用：只重渲染数据，保留当前页码/搜索/筛选状态
@@ -8863,11 +8911,11 @@ const PlanUI = {
     this.isAdmin = isRoleAdmin('plan', this.userName);
     const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
     $('#plan-username') && ($('#plan-username').innerHTML = escapeHtml(this.userName) + badge);
-    this.renderOverview();
+    this._syncForecastAlert();
     this.renderAlerts();
     this.renderLastUpdate();
-    // v380：计划人员停留在预测视图时，云端预测表更新也要重绘预测表
-    if (this.currentView === 'forecast' && typeof ForecastUI !== 'undefined' && ForecastUI.userName) {
+    // v380/v382：数据刷新后重绘预测表（预警筛选键集也随新数据重算）
+    if (typeof ForecastUI !== 'undefined' && ForecastUI.userName) {
       requestAnimationFrame(() => ForecastUI.renderTable());
     }
   },
@@ -8944,6 +8992,8 @@ const PlanUI = {
   },
 
   renderOverview() {
+    // v382：发货看板已下线（DOM 已移除），原表格渲染整体跳过，保留函数兼容历史调用
+    if (!$('#plan-table') || !$('#plan-view-ship')) return;
     let data = Merger.getMergedData();
     // 非管理员只看自己名下的行；名下无数据时结果为空（不能回退全量，否则权限逃逸）
     if (!this.isAdmin) data = data.filter(r => nameMatches(r.planManager, this.userName));
@@ -10248,10 +10298,13 @@ const ForecastUI = {
   _colPrefLocalSeq: 0,  // v359：本地改动序号，防止云端异步回包覆盖刚做的本地操作
   _pickerOpen: false,
   _predictUndo: null,   // v303：上次「填入在线表」前的快照 { key, sku, prev:{p2701..p2712旧值}, at }，供弹窗撤回
+  planAlertKeys: null,  // v382：计划看板点击预警后的筛选键集（5 键 Set），仅 embeddedReadOnly 时生效
+  planAlertLabel: '',   // v382：当前预警筛选名称（紧急缺货/缺货预警/…），用于提示条
 
   init(userName) {
     this.userName = userName;
     this.embeddedReadOnly = false; // v380：从计划看板嵌入态复位（预测窗口按本人真实身份判定）
+    this.planAlertKeys = null; this.planAlertLabel = ''; // v382：预测工作台不继承计划看板的预警筛选
     this._hiddenCols = null; this._pickerOpen = false; // v330：换账号重新读取本人的列显示偏好
     clearTimeout(this._colPrefTimer); this._colPrefTimer = null;
     const _panel = $('#fc-col-picker'); if (_panel) _panel.style.display = 'none';
@@ -10340,6 +10393,10 @@ const ForecastUI = {
     if (this.tagFilter.profit) data = data.filter(fcNegativeProfit);
     if (this.tagFilter.after) data = data.filter(fcHighAfterSales);
     if (this.tagFilter.slow) data = data.filter(fcSlowMoving); // v332：滞销
+    // v382：计划看板预警点击筛选——只计划看板嵌入态生效，预测工作台（embeddedReadOnly=false）不受影响
+    if (this.embeddedReadOnly && this.planAlertKeys) {
+      data = data.filter(r => this.planAlertKeys.has(fcFiveKey(r)));
+    }
     // v297：表头多选筛选（平台/渠道/显示名称/大类/销售状态）——与运营看板同款
     if (typeof this.applyMultiFilters === 'function') data = this.applyMultiFilters(data);
     // v331：表头数字筛选（剩余年底备货量 / 公式建议：大于/小于/等于/介于）
@@ -10347,10 +10404,11 @@ const ForecastUI = {
     return data;
   },
 
-  // v331：清除全部筛选（多选 + 标签 + 数字）
+  // v331：清除全部筛选（多选 + 标签 + 数字）；v382 计划看板嵌入态下同时清掉预警筛选
   clearAllFilters() {
     if (typeof this.clearAllNumFilters === 'function') this.clearAllNumFilters();
     if (typeof this.clearAllMultiFilters === 'function') this.clearAllMultiFilters();
+    if (this.embeddedReadOnly && typeof PlanUI !== 'undefined' && PlanUI.alertFilter) PlanUI.clearAlertFilter(true);
     this.clearTagFilters();
   },
   // v331：数字筛选是否生效（用于表头 ▼ 高亮）
