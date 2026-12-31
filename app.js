@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v390';
+const APP_CODE_VERSION = '20261228v391';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -551,28 +551,67 @@ window.loadUsageGuideFromCloud = loadUsageGuideFromCloud;
 // ===== v389：新手操作演示（每台电脑首次登录自动播放一次；右上角 📖 可随时重看）=====
 // 触发标记与版本号无关：走过/跳过之后，版本更新不会再自动弹；要重做引导时手动把 key 换掉即可
 const TOUR_SEEN_KEY = 'skuv2_tour_seen_v1';
+// v391：演示里直接打开 SKU 详情 / 预测工具弹窗，逐步指给用户看弹窗每个区块是什么
+function tourSampleRow() {
+  let rows = [];
+  try { rows = (window.ForecastUI && ForecastUI.filteredData && ForecastUI.filteredData.length) ? ForecastUI.filteredData : buildForecastRows(); } catch (e) { rows = []; }
+  if (!rows || !rows.length) return null;
+  return rows.find(r => parseFloat(r.weightedSales) > 0 && parseFloat(r.monthlySales) > 0) || rows[0];
+}
+function tourOpenSkuDemo() {
+  const r = tourSampleRow();
+  if (!r) return;
+  const body = document.querySelector('#modal-body');
+  const overlay = document.querySelector('#modal-overlay');
+  const showing = overlay && overlay.style.display !== 'none' && body && body.querySelector('.fc-kpi-row');
+  if (showing) return;
+  try { ForecastUI.showSkuDetails(r._key || forecastKey(r)); } catch (e) {}
+}
+function tourOpenPredictDemo() {
+  const r = tourSampleRow();
+  if (!r) return;
+  try { ForecastUI.openPredictTool(r._key || forecastKey(r)); } catch (e) {}
+}
+function tourSkuTab(n) {
+  try { if (document.querySelector('#modal-body .fc-dt-tabs')) ForecastUI.skuDetailTab(n); } catch (e) {}
+}
+function tourCloseModal() { try { Modal.close(); } catch (e) {} }
+
+const TOUR_SKU_MODAL_STEPS = [
+  { lazy: true, sel: '#modal-body .fc-kpi-row', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '📌 关键指标', text: '断货日期（鼠标悬停显示可售天数）、公司级别销量（鼠标悬停显示加权月销 / 正常库存月销）、等级、30D。' },
+  { lazy: true, sel: '#modal-body .fc-kv-groups', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '🏷️ 产品 / 属性 / 负责人', text: '品类、大类、淡旺季、新品标记、销售状态；是否 FBA / 组合 / PO、国家、是否偏仓；采购负责人、计划负责人、物流负责人和供应商信息。' },
+  { lazy: true, sel: '#modal-body .fc-trend-wrap', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '📈 销量趋势与历史销量', text: '蓝色折线是历史销量，橙色虚线是在线实时预估；鼠标移到图上会显示十字定位和该月数值；图下方是 2025 / 2026 逐月历史销量。' },
+  { lazy: true, sel: '#fc-dt-pane-1', enter: () => { tourOpenSkuDemo(); tourSkuTab(1); }, leave: () => { tourCloseModal(); }, title: '🚚 第二页：发货与交付', text: '上方点「🚚 发货与交付」切到第二页：看 12 月 / 1 月的发货目标、交付进度、已发货、待装柜 / 装柜中 / 待发货，发货落后交付进度时会把进度标黄或标红。' },
+];
+const TOUR_PREDICT_STEPS = [
+  { lazy: true, sel: '#modal-body .fc-predict-grid', enter: () => { tourOpenPredictDemo(); }, title: '🔮 预测工具（怎么用）', text: '点每行操作列的「🔮 预测」打开这个窗口：按大类系数从 2612 历史销量开始逐月递推 2701–2712 的预估值。可以直接改任意月份，后面的月份会自动按系数重算。' },
+  { lazy: true, sel: '#modal-body .fc-predict-actions', enter: () => { tourOpenPredictDemo(); }, leave: () => { tourCloseModal(); }, title: '✅ 填入在线表 / 撤回', text: '确认后点「✓ 填入在线表 2701–2712」写回本行并自动同步云端（只改你自己负责的 SKU）；改错了点「↩ 撤回在线表修改」恢复，点「恢复默认」可还原成管理员上传值。' },
+];
+
 const TOUR_STEPS = {
   forecast: [
     { title: '👋 欢迎使用预测工作台', text: '花 1 分钟带你认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，卡片右上角「跳过全部」可退出；之后点右上角 <b>📖</b> 可以重看。' },
     { sel: '#forecast-search-sku', title: '🔍 搜索 SKU', text: '输入渠道 SKU 关键词即时筛选；旁边的「📋 批量搜索」可以一次粘贴多个 SKU 一起查。' },
     { sel: '#fc-tag-profit', title: '🏷️ 一键筛异常', text: '🔴 负利润 / 🟠 高售后 / 🟣 滞销 三个快捷筛选：点亮只看对应异常行，再点一次取消。行首的彩色小字就是这些标签。' },
     { sel: '#fc-clear-ship-total', title: '🧹 清除筛选 / 清空发货总量', text: '「清除筛选」一键复位所有筛选条件；「清空发货总量」会批量把每一行的发货总量清空并同步云端（重传预测主表可还原）。' },
-    { el: () => document.querySelector('#forecast-mode-all'), title: '🧭 列视图：精简 / 全部列', text: '「精简」只留常用列，表格更好看；「全部列」再加上发货与交付、利润率、年底备货等列。切换只影响你的显示，不影响导出。' },
+    { el: () => document.querySelector('#forecast-mode-all'), title: '🧭 列视图：精简 / 全部列', text: '「精简」只留常用列，表格更好看；「全部列」显示全部数据列。切换只影响你的显示，不影响导出。' },
     { sel: '#fc-col-picker-btn', title: '🧩 列设置', text: '自选显示 / 隐藏任意一列，勾选结果按你的账号记在云端，换电脑登录也跟着走。' },
     { el: () => document.querySelector('#screen-forecast .topbar .btn-primary, #plan-forecast-host .topbar .btn-primary') || Array.from(document.querySelectorAll('.topbar .btn-primary')).find(b => /导出全表/.test(b.textContent)), title: '⬇️ 导出全表', text: '按 xlsm 模板导出 Excel（保留宏和公式）；组长还可以选「仅自己 / 全部行 / 仅修改过的行」。' },
     { el: () => { const b = document.querySelector('.forecast-table thead th .col-filter-btn'); return b ? b.closest('th') : null; }, title: '🔎 表头筛选', text: '鼠标移到表头会出现 ▼：平台/渠道等可多选，数字列可按 大于 / 小于 / 等于 / 介于 筛选，日期列可按区间筛选。' },
     { el: () => document.querySelector('.forecast-table thead th.frozen'), title: '📌 冻结列与框选求和', text: '左右滑动时「操作 / 渠道SKU / 运营负责人」固定在左侧；表格里按住拖选一片数字格，右下角会自动显示求和结果。' },
-    { el: () => document.querySelector('.forecast-table tbody td .stock-link') || document.querySelector('.forecast-table tbody td'), title: '📈 点击 SKU 看详情', text: '点蓝字 SKU 打开详情弹窗：关键指标（断货日期、公司级别销量…）、销量趋势图、历史销量；第二页还能看 12 月 / 1 月的发货与交付进度。' },
-    { el: () => document.querySelector('.forecast-table tbody .fc-predict-btn'), title: '🔮 预测工具', text: '点每行的「预测」按钮：按品类系数逐月递推 2701–2712 的预估值，确认后一键写入在线表（只改你自己负责的 SKU）。' },
-    { el: () => document.querySelector('.forecast-table td.fc-edit .editable'), title: '✏️ 在线编辑', text: '点带浅黄底的月份格可以直接改数，回车/失焦即保存到云端，同一 SKU 别人打开就能看到（修改后的格子会变蓝）。' },
-    { title: '🎉 就到这里', text: '常用功能都认识啦！<br>想再看一遍：点右上角 <b>📖</b>；有问题随时找小巴～<br><span style="color:#94a3b8">右下角点「完成」结束演示</span>' },
+    { el: () => document.querySelector('.forecast-table tbody td .stock-link') || document.querySelector('.forecast-table tbody td'), title: '📈 点击 SKU 看详情', text: '点蓝字 SKU 打开详情弹窗。下面直接打开一个真实弹窗，带你逐块看里面都有什么。' },
+    ...TOUR_SKU_MODAL_STEPS,
+    ...TOUR_PREDICT_STEPS,
+    { el: () => document.querySelector('.forecast-table tbody .editable'), title: '✏️ 在线编辑', text: '点带浅黄底的月份格可以直接改数，回车/失焦即保存到云端，同一 SKU 别人打开就能看到（修改后的格子会变蓝）。' },
+    { title: '🎉 就到这里', text: '常用功能都认识啦！<br>想再看一遍：点右上角 <b>📖</b>；有问题随时找思音～<br><span style="color:#94a3b8">点右下角「完成」结束演示</span>' },
   ],
   plan: [
     { title: '👋 欢迎使用计划工作台', text: '花 1 分钟认识主要功能。<br><b>点击屏幕任意位置</b>进入下一步，卡片右上角「跳过全部」可退出；右上角 <b>📖</b> 可重看。' },
     { el: () => document.querySelector('#plan-alerts'), title: '🚨 预警条', text: '紧急缺货 / 缺货预警 / 水位偏低 / 超发货上限 / 零散不发 / 数据异动…点任意一项，下方预测表会直接筛出对应的行。' },
-    { el: () => document.querySelector('#forecast-mode-all'), title: '🧭 列视图：精简 / 全部列', text: '预测表和预测工作台是同一张表：精简视图更清爽，全部列还会多出「优先级 / 建议发货量 / 发货建议」三列发货规则。' },
+    { el: () => document.querySelector('#forecast-mode-all'), title: '🧭 列视图：精简 / 全部列', text: '预测表和预测工作台是同一张表：精简视图更清爽，「全部列」显示全部数据列（含优先级 / 建议发货量 / 发货建议三列发货规则）。' },
     { el: () => { const b = document.querySelector('.forecast-table thead th .col-filter-btn'); return b ? b.closest('th') : null; }, title: '🔎 表头筛选', text: '鼠标移到表头出现 ▼：多选、数字区间、日期区间都能筛；「清除筛选」一键复位。' },
-    { el: () => document.querySelector('.forecast-table tbody td .stock-link') || document.querySelector('.forecast-table tbody td'), title: '📈 点击 SKU 看详情', text: '点 SKU 看关键指标、销量趋势、历史销量，以及当月 / 次月的发货与交付进度。' },
+    { el: () => document.querySelector('.forecast-table tbody td .stock-link') || document.querySelector('.forecast-table tbody td'), title: '📈 点击 SKU 看详情', text: '点 SKU 打开详情弹窗。下面直接打开一个真实弹窗，带你逐块看里面都有什么。' },
+    ...TOUR_SKU_MODAL_STEPS,
     { title: '🎉 就到这里', text: '计划看板常用功能都认识啦！<br>想再看一遍：点右上角 <b>📖</b>。' },
   ],
   operation: [
@@ -629,6 +668,8 @@ const Tour = {
     const raw = TOUR_STEPS[role] || [];
     const out = [];
     raw.forEach(s => {
+      // v391：lazy 步骤的目标在进入该步（可能刚打开弹窗）时才解析
+      if (s.lazy) { out.push(Object.assign({}, s)); return; }
       if (!s.sel && !s.el) { out.push(s); return; }
       let el = null;
       try { el = typeof s.el === 'function' ? s.el() : document.querySelector(s.sel); } catch (e) { el = null; }
@@ -640,7 +681,7 @@ const Tour = {
     if (this.active) return;
     const steps = this._build(role);
     if (!steps.length) return;
-    this.role = role; this.steps = steps; this.idx = 0; this.active = true;
+    this.role = role; this.steps = steps; this.idx = 0; this._lastIdx = null; this.active = true;
     this._mount();
     this._render();
     this._keyHandler = (e) => {
@@ -677,7 +718,16 @@ const Tour = {
   _render() {
     const root = document.getElementById('tour-root');
     if (!root) return;
+    const prevStep = this._lastIdx != null ? this.steps[this._lastIdx] : null;
+    if (prevStep && this._lastIdx !== this.idx && typeof prevStep.leave === 'function') { try { prevStep.leave(); } catch (e) {} }
+    this._lastIdx = this.idx;
     const s = this.steps[this.idx] || {};
+    if (typeof s.enter === 'function') { try { s.enter(); } catch (e) {} }
+    if (s.lazy || s.el || s.sel) {
+      let el = null;
+      try { el = typeof s.el === 'function' ? s.el() : (s.sel ? document.querySelector(s.sel) : s._target); } catch (e) { el = null; }
+      if (el) s._target = el;
+    }
     root.querySelector('.tour-progress').textContent = (this.idx + 1) + ' / ' + this.steps.length;
     root.querySelector('.tour-title').textContent = s.title || '';
     root.querySelector('.tour-text').innerHTML = s.text || '';
@@ -729,6 +779,9 @@ const Tour = {
   prev() { if (!this.active || this.idx <= 0) return; this.idx--; this._render(); },
   finish() {
     if (!this.active) return;
+    const cur = this.steps[this.idx];
+    if (cur && typeof cur.leave === 'function') { try { cur.leave(); } catch (e) {} }
+    this._lastIdx = null;
     this.active = false;
     this._markSeen();
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
@@ -4220,8 +4273,10 @@ function buildForecastRows() {
         merged.nextShipped = dv(dRec.shipped);
         merged.nextDeliveryQty = dv(dRec.deliveryQty);
         merged.nextRemainingDelivery = dv(dRec.remainingDelivery);
-        merged.nextPrevUnshipped = dv(dRec.prevUnshippedTransfer);
-        merged.nextLogiTransfer = dv(dRec.logiPendingTransfer);
+        // v391：云端交付明细若由旧版解析器写入（无 mapped 字段），回退读原始列名，避免转接量一直为空
+        const pickTr = (mapped, rawName) => (mapped !== '' && mapped != null) ? mapped : gfExact(dRec, [rawName]);
+        merged.nextPrevUnshipped = dv(pickTr(dRec.prevUnshippedTransfer, '上月未交转接'));
+        merged.nextLogiTransfer = dv(pickTr(dRec.logiPendingTransfer, '物流未处理转接'));
       }
     }
     // v342：运营在线编辑值投影到展示字段（最高优先级）——来自各人 fcedit_* 合并后的索引；
@@ -11385,9 +11440,10 @@ const ForecastUI = {
       return isNaN(n) ? String(v) : String(Math.round(n * 100) / 100);
     };
     const hasDays = (row.fcAvailableDays !== '' && row.fcAvailableDays != null);
-    const stockoutTip = hasDays
-      ? { title: '可售天数', rows: [['可售天数', `${row.fcAvailableDays} 天`], ['算法', '海外仓+在途 ÷ 公司级日销']] }
-      : { title: '可售天数', rows: [['当前', '暂无可用天数']] };
+    const stockoutTip = {
+      title: '断货日期',
+      rows: [['可售天数', hasDays ? `${row.fcAvailableDays} 天` : '暂无可用天数']],
+    };
     const salesTip = {
       title: '公司级别销量构成',
       rows: [
