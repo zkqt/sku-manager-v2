@@ -625,7 +625,11 @@ body.fc-range-selecting { user-select: none; -webkit-user-select: none; }
 .fc-leg-fc { border-top: 2px dashed #ea580c; }
 .fc-leg-hint { margin-left: auto; font-size: 10px; }
 .fc-trend-svg-scroll { width: 100%; overflow: hidden; }
-.fc-trend-summary { font-size: 11px; color: var(--text-muted); text-align: right; margin-top: 2px; }
+.fc-trend-summary { font-size: 11px; color: var(--text-muted); margin-top: 2px; display: flex; justify-content: space-between; gap: 12px; }
+.fc-trend-summary .fc-ts-fut { margin-left: auto; }
+/* v394：预测工作台月份编辑格默认白底（原淡黄），悬停淡灰、改过的仍是蓝底 */
+.forecast-table td .editable:not(.fc-edited) { background: #fff; }
+.forecast-table td .editable:not(.fc-edited):hover { background: #f1f5f9; }
 .fc-trend-empty { font-size: 12px; color: var(--text-muted); padding: 12px; text-align: center; }
 /* ===== v301 预测工具弹窗 ===== */.fc-predict-head { margin-bottom: 8px; padding: 10px 12px; background: var(--bg-subtle, #f1f5f9); border-radius: 8px; font-size: 12px; line-height: 1.8; }
 .fc-predict-head strong { font-size: 15px; margin-right: 8px; }

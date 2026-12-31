@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v393';
+const APP_CODE_VERSION = '20261228v394';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -553,10 +553,15 @@ window.loadUsageGuideFromCloud = loadUsageGuideFromCloud;
 const TOUR_SEEN_KEY = 'skuv2_tour_seen_v1';
 // v391：演示里直接打开 SKU 详情 / 预测工具弹窗，逐步指给用户看弹窗每个区块是什么
 function tourSampleRow() {
-  let rows = [];
-  try { rows = (window.ForecastUI && ForecastUI.filteredData && ForecastUI.filteredData.length) ? ForecastUI.filteredData : buildForecastRows(); } catch (e) { rows = []; }
-  if (!rows || !rows.length) return null;
-  return rows.find(r => parseFloat(r.weightedSales) > 0 && parseFloat(r.monthlySales) > 0) || rows[0];
+  let all = [];
+  try { all = buildForecastRows() || []; } catch (e) { all = []; }
+  if (!all.length) { try { all = (window.ForecastUI && ForecastUI.filteredData) || []; } catch (e) { all = []; } }
+  if (!all.length) return null;
+  const base = r => parseFloat(r.weightedSales) > 0 && parseFloat(r.monthlySales) > 0;
+  // v394：优先挑有「渠道1 其他平台预估」的行，演示时这张小表才出得来
+  let withOth = null;
+  try { withOth = all.find(r => base(r) && fcCh1OtherPlatforms(r, all).length); } catch (e) {}
+  return withOth || all.find(base) || all[0];
 }
 function tourOpenSkuDemo() {
   const r = tourSampleRow();
@@ -580,12 +585,15 @@ function tourCloseModal() { try { Modal.close(); } catch (e) {} }
 const TOUR_SKU_MODAL_STEPS = [
   { lazy: true, sel: '#modal-body .fc-kpi-row', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '📌 关键指标', text: '断货日期（鼠标悬停显示可售天数）、公司级别销量（鼠标悬停显示加权月销 / 正常库存月销）、等级、30D。' },
   { lazy: true, sel: '#modal-body .fc-kv-groups', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '🏷️ 产品 / 属性 / 负责人', text: '品类、大类、淡旺季、新品标记、销售状态；是否 FBA / 组合 / PO、国家、是否偏仓；采购负责人、计划负责人、物流负责人和供应商信息。' },
-  { lazy: true, sel: '#modal-body .fc-trend-wrap', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '📈 销量趋势与历史销量', text: '蓝色折线是历史销量，橙色虚线是在线实时预估；鼠标移到图上会显示十字定位和该月数值；图下方是 2025 / 2026 逐月历史销量。' },
+  { lazy: true, sel: '#modal-body .fc-trend-wrap', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '📈 销量趋势与历史销量', text: '蓝色折线是历史销量，橙色虚线是在线实时预估；鼠标移到图上会显示十字定位和该月数值。图右下角是 2701–2707 的在线预估合计，左下角是历史月均。' },
+  { lazy: true, sel: '#modal-body .fc-hist-grid', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '🗂️ 历史销量明细（24 个月）', text: '上排 2025-1~12，下排 2026-1~12，每个月一个格子。按住鼠标可以拖选任意几格，右下角自动显示 求和 / 计数 / 平均值。' },
+  { lazy: true, optional: true, sel: '#modal-body .fc-oth-tbl', enter: () => { tourOpenSkuDemo(); tourSkuTab(0); }, title: '🧩 渠道1 · 其他平台在线预估', text: '同一个 SKU 在渠道1 其他平台的运营在线预估（平台 / 运营 / 2701–2707）。行内数字也能框选求和（右下角显示）；这些平台都没填预估时这张表不显示。' },
   { lazy: true, sel: '#fc-dt-pane-1', enter: () => { tourOpenSkuDemo(); tourSkuTab(1); }, leave: () => { tourCloseModal(); }, title: '🚚 第二页：发货与交付', text: '上方点「🚚 发货与交付」切到第二页：看 12 月 / 1 月的发货目标、交付进度、已发货、待装柜 / 装柜中 / 待发货，发货落后交付进度时会把进度标黄或标红。' },
 ];
 const TOUR_PREDICT_STEPS = [
-  { lazy: true, sel: '#modal-body .fc-predict-grid', enter: () => { tourOpenPredictDemo(); }, title: '🔮 预测工具（怎么用）', text: '点每行操作列的「🔮 预测」打开这个窗口：按大类系数从 2612 历史销量开始逐月递推 2701–2712 的预估值。可以直接改任意月份，后面的月份会自动按系数重算。' },
-  { lazy: true, sel: '#modal-body .fc-predict-actions', enter: () => { tourOpenPredictDemo(); }, leave: () => { tourCloseModal(); }, title: '✅ 填入在线表 / 撤回', text: '确认后点「✓ 填入在线表 2701–2712」写回本行并自动同步云端（只改你自己负责的 SKU）；改错了点「↩ 撤回在线表修改」恢复，点「恢复默认」可还原成管理员上传值。' },
+  { lazy: true, sel: '#modal-body .fc-predict-grid', enter: () => { tourOpenPredictDemo(); }, title: '🔮 预测工具（怎么用）', text: '点每行操作列的「🔮 预测」打开这个窗口：按大类系数从 2612 历史销量开始逐月递推 2701–2712 的预估值。格子下面一行是当月系数，可以直接改任意月份，后面的月份会自动按系数重算。' },
+  { lazy: true, sel: '#modal-body .fc-predict-actions .btn-primary', enter: () => { tourOpenPredictDemo(); }, title: '✅ 填入在线表', text: '确认后点「✓ 填入在线表 2701–2712」写回本行并自动同步云端（只改你自己负责的 SKU）。旁边的「恢复默认」可把本行恢复成管理员上传值。' },
+  { lazy: true, sel: '#modal-body .fc-predict-actions .fc-predict-undo', enter: () => { tourOpenPredictDemo(); }, leave: () => { tourCloseModal(); }, title: '↩ 撤回在线表修改', text: '填入或恢复默认之后，如果后悔了，点「↩ 撤回在线表修改」把本行 2701–2712 恢复成修改前的值（其他列不动）；没改过时按钮是灰色的。上方黄条会提示上次修改的时间。' },
 ];
 
 const TOUR_STEPS = {
@@ -775,7 +783,18 @@ const Tour = {
     tip.style.left = Math.max(12, Math.min(vw - tw - 12, left)) + 'px';
     tip.style.top = Math.max(12, Math.min(vh - th - 12, top)) + 'px';
   },
-  next() { if (!this.active) return; if (this.idx >= this.steps.length - 1) { this.finish(); return; } this.idx++; this._render(); },
+  next() { if (!this.active) return; if (this.idx >= this.steps.length - 1) { this.finish(); return; } this.idx++; this._render(); this._skipOptional(); },
+  // v394：optional 步骤（如「其他平台预估」小表）没有对应元素时自动跳到下一步
+  _skipOptional() {
+    let guard = 0;
+    while (this.active && guard++ < 30) {
+      const s = this.steps[this.idx] || {};
+      if (!s.optional) break;
+      if (s._target && s._target.isConnected && this._visible(s._target)) break;
+      if (this.idx >= this.steps.length - 1) { this.finish(); return; }
+      this.idx++; this._render();
+    }
+  },
   prev() { if (!this.active || this.idx <= 0) return; this.idx--; this._render(); },
   finish() {
     if (!this.active) return;
@@ -10625,11 +10644,14 @@ function fcHistTrendSvg(row, otherSeries) {
   const marks = (peak ? markPoint(peak, '峰值 ' + peak.v, '#dc2626', -10) : '') +
     (trough && (!peak || trough.i !== peak.i) ? markPoint(trough, '最低 ' + trough.v, '#059669', 15) : '');
   // v387：只保留「在线预估合计」，且只合计到 2707（历史最高/最低/近12月均值文字去掉，图上红绿点与标注仍在）
+  // v394：下方加回「历史月均」（历史有值月份的简单平均，放右下角 summary 左侧）
   const futTo07 = futNums.filter(d => String(d.m) <= '2707');
   const futSum = futTo07.length ? futTo07.reduce((s, d) => s + d.v, 0) : null;
   const summary = futSum != null
     ? `在线预估合计 ${Math.round(futSum * 10) / 10}（${futTo07[0].m}–${futTo07[futTo07.length - 1].m}）`
     : '';
+  const histAvg = histNums.length ? Math.round(histNums.reduce((s, d) => s + d.v, 0) / histNums.length * 10) / 10 : null;
+  const histAvgText = histAvg != null ? `历史月均 ${histAvg}（${histNums[0].m}–${histNums[histNums.length - 1].m}）` : '';
   // v384：鼠标移动到节点/月份上显示浮层（历史销量（实际）+ 在线实时预估），替代浏览器原生 title
   // v385：同时显示明显十字亮标（当月竖带 + 竖向虚线 + 水平虚线 + 数据点大圆点，浮层只显示有值的那一行）
   const colStep = n > 1 ? (W - L - R) / (n - 1) : (W - L - R);
@@ -10648,7 +10670,7 @@ function fcHistTrendSvg(row, otherSeries) {
   return `<div class="fc-trend-wrap">
     <div class="fc-trend-legend"><span class="fc-leg-item"><i class="fc-leg-hist"></i>历史销量</span><span class="fc-leg-item"><i class="fc-leg-fc"></i>在线实时预估</span>${others.length ? '<span class="fc-leg-item"><i class="fc-leg-other"></i>其他平台预估（渠道1）</span>' : ''}</div>
     <div class="fc-trend-svg-scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" preserveAspectRatio="xMidYMid meet" role="img" aria-label="历史销量与在线预估趋势图">${grid}${divider}${series}${xTicks}${dots}${otherDots}${marks}${cross}${hitRects}</svg><div class="fc-chart-tip" style="display:none"></div></div>
-    <div class="fc-trend-summary">${escapeHtml(summary)}</div>
+    <div class="fc-trend-summary"><span class="fc-ts-hist">${escapeHtml(histAvgText)}</span><span class="fc-ts-fut">${escapeHtml(summary)}</span></div>
   </div>`;
 }
 
@@ -11504,7 +11526,7 @@ const ForecastUI = {
     const headHtml = `<div style="margin-bottom:10px;padding:10px 12px;background:var(--bg-subtle,#f1f5f9);border-radius:8px">
         <strong style="font-size:15px">${escapeHtml(row.channelSku || '-')}</strong>
         <span style="color:var(--text-muted);font-size:12px;margin-left:10px">${escapeHtml(row.channel || '')} ${escapeHtml(row.opManager || '')}</span>
-        ${row.goodsId ? `<span class="fc-head-gid" style="color:var(--text-muted);font-size:12px;margin-left:10px" title="货品ID">${escapeHtml(row.goodsId)}</span>` : ''}
+        ${row.goodsId ? `<span class="fc-head-gid" style="color:var(--text-muted);font-size:12px;margin-left:10px" title="货品ID">ID ${escapeHtml(row.goodsId)}</span>` : ''}
         <!-- v349：仅当预估表与 6平台表运营不一致时，显示匹配前主表里的原运营名 -->
         ${row._origOpManager ? `<span style="color:var(--text-muted);font-size:11px;margin-left:10px">上一个预估运营：${escapeHtml(row._origOpManager)}</span>` : ''}
       </div>`;
