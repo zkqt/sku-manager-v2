@@ -299,6 +299,24 @@ body { font-family: -apple-system, "Microsoft YaHei", "Segoe UI", sans-serif; ba
 .buyer-unfilled-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 12px; background: var(--danger-light); color: var(--danger); font-size: 12px; font-weight: 500; }
 .buyer-unfilled-chip .count { background: var(--danger); color: #fff; min-width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: 9px; font-size: 11px; padding: 0 4px; }
 
+/* v379：发货建议标签（计划视图，据发货计划规则汇总） */
+.ship-tag { display: inline-block; padding: 1px 6px; margin: 1px 2px 1px 0; border-radius: 4px; font-size: 11px; line-height: 1.6; white-space: nowrap; }
+.ship-tag.st-urgent { background: #fee2e2; color: #b91c1c; }
+.ship-tag.st-first { background: #dbeafe; color: #1d4ed8; }
+.ship-tag.st-slow { background: #e2e8f0; color: #475569; }
+.ship-tag.st-scatter { background: #fef3c7; color: #92400e; }
+.ship-tag.st-cap { background: #f3e8ff; color: #7e22ce; }
+/* v379：加单判断弹窗 */
+.ship-judge-hero { display:flex; gap:12px; flex-wrap:wrap; margin:10px 0 16px; }
+.ship-judge-hero .sj-card { flex:1; min-width:130px; padding:12px; border-radius:10px; background:var(--bg-subtle,#f8fafc); border:1px solid var(--border); }
+.ship-judge-hero .sj-card .sj-label { font-size:12px; color:var(--text-muted); }
+.ship-judge-hero .sj-card .sj-val { font-size:20px; font-weight:600; margin-top:4px; }
+.ship-judge-step { border-left:3px solid var(--border); padding:2px 0 2px 14px; margin:12px 0; }
+.ship-judge-step.ok { border-left-color:var(--success); }
+.ship-judge-step.no { border-left-color:var(--danger); }
+.ship-judge-step h4 { margin:0 0 6px; font-size:14px; }
+.ship-judge-step p { margin:4px 0; font-size:13px; color:var(--text-muted); line-height:1.6; }
+
 /* ===== 工具栏 ===== */
 .table-toolbar { display: flex; gap: 8px; padding: 0 24px 12px; align-items: center; flex-wrap: wrap; flex-shrink: 0; }
 .table-toolbar input, .table-toolbar select { padding: 7px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }

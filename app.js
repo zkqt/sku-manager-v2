@@ -186,7 +186,7 @@ function rowCategoryOf(r) {
 // 数据版本：每次部署大版本升级时自动清空旧 localStorage，避免旧解析数据导致字段显示为空
 const APP_DATA_VERSION = '20260907v75';
 // 代码版本：仅用于控制台确认用户加载到的是哪一版，不触发 localStorage 清空
-const APP_CODE_VERSION = '20261228v378';
+const APP_CODE_VERSION = '20261228v379';
 console.log('[App] code version:', APP_CODE_VERSION);
 
 // ===== 统一月份配置（换月只改这里，界面列名/取数/筛选/说明全部自动跟随）=====
@@ -5087,7 +5087,7 @@ const COLS = {
   // 计划视图列（含优先级、供应商库存、催更按钮）
   plan: [
     { f: 'channel', l: '渠道', filter: 'multi', filterKey: 'channel', filterField: 'channel' },
-    { f: 'channelSku', l: '渠道SKU' },
+    { f: 'channelSku', l: '渠道SKU', click: 'shipJudge' }, // v379：点SKU打开加单判断面板
     { f: 'displayName', l: '显示名称', filter: 'multi', filterKey: 'name', filterField: 'displayName' },
     { f: 'salesStatus', l: '销售状态', filter: 'multi', filterKey: 'status', filterField: 'salesStatus' },
     { f: 'priority', l: '优先级', filter: 'multi', filterKey: 'priority', filterField: 'priority' },
@@ -5106,6 +5106,9 @@ const COLS = {
     { f: 'nextBatchQty', l: '最近批次数量', filter: 'numeric', filterKey: 'next-batch-qty', filterField: 'nextBatchQty' },
     { f: 'augSpotBox', l: MONTH_NOW + '现货箱单' },
     { f: 'availableDays', l: '可售天数' },
+    // v379：发货规则列——建议发货量（150天水位缺口）+ 发货建议标记（优先级/零散/超上限）
+    { f: '_shipQty', l: '建议发货量', filter: 'numeric', filterKey: 'ship-qty', filterField: '_shipQty' },
+    { f: '_shipTags', l: '发货建议', html: true },
     { f: 'augTarget', l: MONTH_NOW + '目标(T-2)', filter: 'numeric', filterKey: 'aug-target', filterField: 'augTarget' },
     { f: 'deliveryQty', l: '交付数量', filter: 'numeric', filterKey: 'delivery-qty', filterField: 'deliveryQty' },
     { f: 'remainingDelivery', l: '剩余交付', filter: 'numeric', filterKey: 'remaining-delivery', filterField: 'remainingDelivery' },
@@ -5221,6 +5224,47 @@ function setTableHTML(wrap, html) {
   }
 }
 
+// ===== v379：计划窗口发货规则（据《发货计划规则汇总》文档：吴思音水位 / 贺晶排序 / 熊亚鹏加单流程）=====
+// 数据源约束：计划角色只拉 sales / ops_detail / ns_stock / supplier / cancel / replenish，
+// 不拉 platform6 / forecast → 利润、售后率、库龄180库存拿不到；这些规则只做「数据待补」提示，不硬算。
+const PLAN_TARGET_DAYS = 150;   // 吴思音：150 天水位目标
+const PLAN_MIN_SHIP = 5;        // 吴思音：最小发货阈值 5 件（P0 除外）
+const PLAN_CAP_MULT = 2;        // 熊亚鹏：发货上限 = 双倍公司级加权月销
+function planNum(v) {
+  if (v === '' || v == null) return NaN;
+  const n = parseFloat(String(v).replace(/,/g, '').replace('%', '').trim());
+  return isNaN(n) ? NaN : n;
+}
+// 统一算出某行的水位缺口 / 缺货等级 / 优先级 / 零散 / 超上限，供预警条、列打标、加单面板共用
+function planShipMetrics(row) {
+  const days = planNum(row.availableDays);          // 可售天数（近似周转天数，贺晶排序口径）
+  const monthly = planNum(row.monthlySales);        // 正常库存月销
+  const daily = monthly > 0 ? monthly / 30 : NaN;   // 日销
+  const target = planNum(row.augTarget);            // 本月发货目标
+  // 吴思音：水位缺口 = (150 − 可售天数) × 日销，再用库龄>180库存封顶（有该字段才封顶）
+  const gapRaw = (!isNaN(days) && days < PLAN_TARGET_DAYS && !isNaN(daily)) ? Math.round((PLAN_TARGET_DAYS - days) * daily) : 0;
+  const aged = planNum(row.aged180Stock);
+  const shipQty = (!isNaN(aged) && aged > 0) ? Math.min(gapRaw, aged) : gapRaw;
+  // 缺货等级：<14 紧急 / <30 预警 / <150 关注 / ≥150 充足 / 无数据
+  let level = '', levelCls = '';
+  if (isNaN(days)) { level = '无数据'; levelCls = ''; }
+  else if (days < 14) { level = '紧急缺货'; levelCls = 'danger'; }
+  else if (days < 30) { level = '缺货预警'; levelCls = 'danger'; }
+  else if (days < PLAN_TARGET_DAYS) { level = '水位偏低'; levelCls = 'warn'; }
+  else { level = '水位充足'; levelCls = 'success'; }
+  // 贺晶：周转小的优先、高的缓发（这里用可售天数近似周转天数）
+  let priority = '';
+  if (!isNaN(days)) priority = days < 30 ? '优先发' : (days >= PLAN_TARGET_DAYS ? '缓发' : '正常');
+  // 吴思音：<5 件零散不单独发；P0 呆滞除外
+  const isP0 = /p0/i.test(String(row.priority || ''));
+  const scattered = shipQty > 0 && shipQty < PLAN_MIN_SHIP && !isP0;
+  // 熊亚鹏：本月目标超过双倍月销 → 需管理层审批
+  const cap = !isNaN(monthly) && monthly > 0 ? Math.round(monthly * PLAN_CAP_MULT) : NaN;
+  const overCap = !isNaN(cap) && !isNaN(target) && target > cap;
+  return { days, monthly, daily: isNaN(daily) ? 0 : daily, target, shipQty, gapRaw,
+    aged: isNaN(aged) ? 0 : aged, level, levelCls, priority, scattered, isP0, cap, overCap };
+}
+
 function renderExpandableTable(cols, data, opts) {
   opts = opts || {};
   const expandable = COLS.expandable;
@@ -5278,6 +5322,10 @@ function renderExpandableTable(cols, data, opts) {
           ? '-'
           : `<span class="clickable stock-link" onclick="showSpotStockDetails('${skuJs}')" title="点击查看供应商编码明细">${escapeHtml(val)}</span>`;
         html += `<td ${freezeStyle}>${shown}</td>`;
+      } else if (c.click === 'shipJudge' && opts.skuClickHandler) {
+        // v379：计划视图点 SKU 打开加单判断面板（熊亚鹏流程）
+        const skuJs = escapeJsString(row.channelSku || '');
+        html += `<td ${freezeStyle}><span class="clickable stock-link" onclick="${opts.skuClickHandler}('${skuJs}')" title="点击查看加单判断（催货/加发货分流）">${escapeHtml(val) || '-'}</span></td>`;
       } else if (c.edit && opts.editable) {
         html += `<td class="editable ${c.freeze ? 'frozen' : ''}" ${c.freeze ? `style="left:${freezeOffsets[ci] || 0}px;z-index:8"` : ''} onclick="${opts.editHandler || 'PurchaseUI.startEdit'}(${ri}, '${c.f}', this)" title="点击编辑">${escapeHtml(val) || '<span style="color:#ccc">点击编辑</span>'}</td>`;
       } else if (c.html) {
@@ -8689,6 +8737,7 @@ const PlanUI = {
     // 切换账号时重置数值筛选和多选表头筛选，避免继承上一个账号的筛选状态
     this.augTargetFilter = null; this.deliveryQtyFilter = null; this.remainingDeliveryFilter = null;
     this.sepOnShelfFilter = null; this.sepDeliverableFilter = null; this.nextBatchQtyFilter = null;
+    this.shipQtyFilter = null; // v379：切换账号时重置建议发货量筛选
     PLAN_MULTI_FILTERS.forEach(d => this[d.prop] = new Set());
     const badge = this.isAdmin ? ` <span class="admin-badge">管理员</span>` : '';
     $('#plan-username').innerHTML = escapeHtml(userName) + badge;
@@ -8796,7 +8845,19 @@ const PlanUI = {
     // 表头多选筛选（状态/优先级/计划负责人/采购员/显示名称）
     data = this.applyMultiFilters(data);
 
-    // Excel 数值筛选（9月目标/交付数量/剩余交付）
+    // v379：注入发货规则字段（建议发货量 / 发货建议标记），须在数值筛选之前，让「建议发货量」可筛选
+    data = data.map(r => {
+      const m = planShipMetrics(r);
+      const tags = [];
+      if (m.level === '紧急缺货' || m.level === '缺货预警') tags.push('<span class="ship-tag st-urgent">缺货</span>');
+      if (m.priority === '优先发') tags.push('<span class="ship-tag st-first">优先发</span>');
+      else if (m.priority === '缓发') tags.push('<span class="ship-tag st-slow">缓发</span>');
+      if (m.scattered) tags.push('<span class="ship-tag st-scatter">零散不发</span>');
+      if (m.overCap) tags.push('<span class="ship-tag st-cap">需审批</span>');
+      return Object.assign({}, r, { _shipQty: m.shipQty > 0 ? m.shipQty : '', _shipTags: tags.join(' ') });
+    });
+
+    // Excel 数值筛选（9月目标/交付数量/剩余交付/建议发货量）
     data = this.applyNumericFilters(data);
 
     // 排序：正常优先
@@ -8808,7 +8869,7 @@ const PlanUI = {
     const pageData = getPageData(data, this.currentPage);
     const html = renderExpandableTable(COLS.plan, pageData, {
       offset: this.currentPage * PAGE_SIZE, expandPrefix: 'plan', role: 'plan',
-      clickHandler: 'PlanUI.showBuyerDetails', headerFilterUI: 'PlanUI'
+      clickHandler: 'PlanUI.showBuyerDetails', skuClickHandler: 'PlanUI.showShipJudge', headerFilterUI: 'PlanUI'
     });
     setTableHTML('plan-table', html);
     renderPagination('plan-pagination', data.length, this.currentPage, 'PlanUI.goToPage');
@@ -8839,19 +8900,102 @@ const PlanUI = {
 
   showBuyerDetails(channelSku, buyerName) { OperationUI.showBuyerDetails(channelSku, buyerName); },
 
+  // v379：加单判断面板（据《发货计划规则汇总》熊亚鹏流程）
+  // 运营提加单需求 → 本月发货目标够不够 → 够：催货；不够：运营填加单表 → 三种货源分流 → 25号节点导Noco目标
+  showShipJudge(channelSku) {
+    const key = normalizeText(channelSku);
+    const row = Merger.getMergedData().find(r => normalizeText(r.channelSku) === key);
+    if (!row) { showToast('未找到该 SKU 的计划数据', 'error'); return; }
+    const m = planShipMetrics(row);
+    const f = (v, unit) => (v === '' || v == null) ? '-' : escapeHtml(String(v)) + (unit || '');
+    const now = new Date();
+    const day = now.getDate();
+    const daysTo25 = day <= 25 ? 25 - day : 0;
+    const enough = m.target >= (isNaN(m.cap) ? Infinity : m.cap) && !isNaN(m.cap);
+    const spot = planNum(row.spotStock) || 0;       // 国内仓现货（NS差异表 total）
+    const supp = planNum(row.cancelSupplierStock) || 0; // 供应商现货
+    const targetStr = f(row.augTarget), capStr = isNaN(m.cap) ? '-' : String(m.cap);
+
+    let body = `<p style="margin:0 0 6px;color:var(--text-muted);font-size:13px">SKU <strong>${escapeHtml(row.channelSku)}</strong> · ${escapeHtml(row.displayName || '-')} · ${escapeHtml(row.channel || '-')}</p>`;
+    body += '<div class="ship-judge-hero">'
+      + `<div class="sj-card"><div class="sj-label">本月发货目标</div><div class="sj-val">${targetStr}</div></div>`
+      + `<div class="sj-card"><div class="sj-label">发货上限（双倍月销）</div><div class="sj-val">${capStr}</div></div>`
+      + `<div class="sj-card"><div class="sj-label">可售天数</div><div class="sj-val">${f(row.availableDays, ' 天')}</div></div>`
+      + `<div class="sj-card"><div class="sj-label">建议发货量（150天水位）</div><div class="sj-val">${m.shipQty || 0}</div></div>`
+      + '</div>';
+    if (m.overCap) body += `<p style="color:#7e22ce;font-size:13px;margin:0 0 8px">🚨 本月目标已超双倍月销上限，继续加发需管理层审批（总经理／财务主管／计划主管／运营组长）。</p>`;
+
+    body += '<div class="ship-judge-step ' + (enough ? 'ok' : 'no') + '">';
+    if (enough) {
+      body += '<h4>✅ 判断：本月目标已到达上限 → 催货</h4>'
+        + '<p>• 物流：加急排柜，本月尽快发往海外</p>'
+        + '<p>• 采购：跟催供应商尽快交货，本月尽快发往海外</p>'
+        + `<p>依据：本月目标 ${targetStr} ≥ 发货上限 ${capStr}，且海外库存+在途充足。</p>`;
+    } else {
+      body += '<h4>⚠️ 判断：本月目标不够 → 运营填写加单表，按货源分流加发货</h4>';
+      if (spot > 0) {
+        body += '<p>① <strong>国内仓有多余现货</strong>（' + spot + ' 件）：与本月原发货目标一起发往海外。</p>';
+      }
+      if (supp > 0) {
+        body += '<p>② <strong>供应商有多余现货</strong>（' + supp + ' 件）：与本月原发货目标一起发往海外。</p>';
+      }
+      if (spot <= 0 && supp <= 0) {
+        body += '<p>③ <strong>国内仓与供应商均无现货</strong>：采购询问供应商交期 → 运营组长确认下单数量 → 采购下新单。</p>';
+      }
+      const hasSpot = spot > 0 || supp > 0;
+      body += `<p>${hasSpot ? '现货随本月发：' : '下新单：'}${hasSpot
+        ? '若本月 25 号前可装柜，导<b>本月</b>发货目标到 Noco'
+        : '下月 25 号前可交货，导<b>下月</b>发货目标到 Noco'}。</p>`;
+    }
+    body += '</div>';
+
+    // 数据核对提醒（贺晶：数据部库存/销量前后不一致，排货前先核）
+    const diff = (Store.getData('delivery_diff') || {})[row._key];
+    if (diff && ((diff.augTargetDiff || 0) !== 0 || (diff.deliveryQtyDiff || 0) !== 0)) {
+      body += `<p style="font-size:12px;color:var(--warn,#b45309)">🔄 该行发货数据与基线有差异（目标 ${diff.augTargetDiff || 0} / 交付 ${diff.deliveryQtyDiff || 0}），排货前请先核对数据部库存/销量。</p>`;
+    }
+    // 25 号节点
+    body += `<p style="font-size:12px;color:var(--text-muted);margin:10px 0 0">📅 ${daysTo25 > 0 ? '距本月 25 号装柜节点还有 ' + daysTo25 + ' 天' : '已过本月 25 号节点'}——及时导 Noco 本月／下月发货目标。</p>`;
+    body += '<p style="font-size:11px;color:var(--text-muted);margin:6px 0 0">规则来源：《发货计划规则汇总》· 利润倒挂/高售后拦截、同SPU渠道分流、库龄180封顶需补 6平台表数据后启用。</p>';
+    body += '<div style="margin-top:16px;text-align:right"><button class="btn-sm" onclick="Modal.close()">关闭</button></div>';
+    Modal.show('📦 加单判断 · ' + row.channelSku, body);
+  },
+
   renderAlerts() {
     const supplierData = Store.getData('supplier');
     const merged = Merger.getMergedData();
     const alerts = [];
+    // v379：按文档分级预警——紧急(<14) / 预警(14-30) / 水位偏低(30-150)
+    const buckets = { urgent: 0, warn: 0, low: 0, overCap: 0, scattered: 0 };
+    merged.forEach(r => {
+      const m = planShipMetrics(r);
+      if (m.level === '紧急缺货') buckets.urgent++;
+      else if (m.level === '缺货预警') buckets.warn++;
+      else if (m.level === '水位偏低') buckets.low++;
+      if (m.overCap) buckets.overCap++;
+      if (m.scattered) buckets.scattered++;
+    });
+    if (buckets.urgent > 0) alerts.push(`<span class="alert-item danger">🔴 紧急缺货: ${buckets.urgent} 个SKU可售&lt;14天</span>`);
+    if (buckets.warn > 0) alerts.push(`<span class="alert-item danger">🟠 缺货预警: ${buckets.warn} 个SKU可售14-30天</span>`);
+    if (buckets.low > 0) alerts.push(`<span class="alert-item warn">🟡 水位偏低: ${buckets.low} 个SKU可售30-150天（低于150天目标）</span>`);
+    // v379：熊亚鹏——本月目标超双倍月销需管理层审批
+    if (buckets.overCap > 0) alerts.push(`<span class="alert-item danger">🚨 超发货上限: ${buckets.overCap} 个SKU本月目标&gt;双倍月销，需管理层审批</span>`);
+    // v379：吴思音——零散不足5件不单独发（P0 除外）
+    if (buckets.scattered > 0) alerts.push(`<span class="alert-item warn">📦 零散不发: ${buckets.scattered} 个SKU水位缺口&lt;5件（P0除外）</span>`);
+    // v379：贺晶——数据部库存/销量前后不一致，排货前先核
+    const diffMap = Store.getData('delivery_diff') || {};
+    const diffCount = Object.keys(diffMap).filter(k => {
+      const d = diffMap[k] || {};
+      return (d.augTargetDiff || 0) !== 0 || (d.deliveryQtyDiff || 0) !== 0 || (d.remainingDeliveryDiff || 0) !== 0;
+    }).length;
+    if (diffCount > 0) alerts.push(`<span class="alert-item warn">🔄 数据异动: ${diffCount} 行发货数据与基线不一致，排货前请先核对</span>`);
+    // 保留原有：交期未填 / 需补订单 / 交期已填
     const unfilled = supplierData.filter(r => !r.sepDeliveryDate);
     if (unfilled.length > 0) {
       const buyers = [...new Set(unfilled.map(r => r.buyer).filter(Boolean))];
       alerts.push(`<span class="alert-item danger">⚠️ 交期未填写: ${unfilled.length} 条（${buyers.length}个采购员）</span>`);
     }
-    const shortage = merged.filter(r => { const d = parseFloat(r.availableDays); return !isNaN(d) && d < 14; });
-    if (shortage.length > 0) alerts.push(`<span class="alert-item danger">🔴 缺货预警: ${shortage.length} 个SKU可售<14天</span>`);
     const replenish = Store.getData('replenish');
-    const replenishCount = replenish.filter(r => r.buyer).length;
     if (replenish.length > 0) alerts.push(`<span class="alert-item warn">📝 需补订单: ${replenish.length} 条</span>`);
     if (supplierData.length > 0) alerts.push(`<span class="alert-item success">✓ 交期已填: ${supplierData.length - unfilled.length}/${supplierData.length}</span>`);
     $('#plan-alerts').innerHTML = alerts.join('') || '<span style="color:var(--text-muted);font-size:13px;padding:6px 14px">暂无预警</span>';
@@ -9135,10 +9279,12 @@ const PLAN_OP_NUM_FILTERS = [
   { prop: 'sepOnShelfFilter', col: 'sep-on-shelf', field: 'sepOnShelf', label: MONTH_NOW + '预计上架' },
   { prop: 'sepDeliverableFilter', col: 'sep-deliverable', field: 'sepDeliverable', label: MONTH_NOW + '可交数量' },
   { prop: 'nextBatchQtyFilter', col: 'next-batch-qty', field: 'nextBatchQty', label: '最近批次数量' },
+  // v379：建议发货量数字筛选（计划视图，字段在 renderOverview 注入）
+  { prop: 'shipQtyFilter', col: 'ship-qty', field: '_shipQty', label: '建议发货量' },
 ];
 // v281：运营看板已移除「11月可交数量」，改筛新增的「现货库存」；计划看板保持不变
 const OP_NUM_FILTERS = PLAN_OP_NUM_FILTERS
-  .filter(d => d.prop !== 'sepDeliverableFilter')
+  .filter(d => d.prop !== 'sepDeliverableFilter' && d.prop !== 'shipQtyFilter') // v379：建议发货量仅计划视图有
   .concat([{ prop: 'spotStockFilter', col: 'spot-stock', field: 'spotStock', label: '现货库存' }]);
 Object.assign(PlanUI, numericFilterMixin('plan', PLAN_OP_NUM_FILTERS, 'renderOverview'));
 Object.assign(OperationUI, numericFilterMixin('op', OP_NUM_FILTERS, 'renderTable'));
